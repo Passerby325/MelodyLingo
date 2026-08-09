@@ -9,6 +9,7 @@ import {
   Alert,
 } from 'react-native';
 import { COLORS } from '../constants';
+import { isSourceForSong } from '../domain/library';
 import { useAppStore } from '../store';
 import { Word, Source, Song } from '../types';
 import { evaluateAnswer, AnswerEvaluation } from '../services/gemini';
@@ -71,7 +72,7 @@ export const ArenaScreen: React.FC<ArenaScreenProps> = ({ navigation }) => {
   const availableWords = useMemo(() => {
     let filtered = words.filter(w => !w.isMastered);
     if (mode === 'single' && selectedSong) {
-      const songSources = sources.filter(s => s.songTitle === selectedSong.title);
+      const songSources = sources.filter((source) => isSourceForSong(source, selectedSong));
       const wordIds = [...new Set(songSources.map(s => s.wordId))];
       filtered = filtered.filter(w => wordIds.includes(w.id));
     } else if (mode === 'mixed' && selectedSongs.length > 0) {
@@ -290,13 +291,13 @@ export const ArenaScreen: React.FC<ArenaScreenProps> = ({ navigation }) => {
       <ScrollView style={styles.container} contentContainerStyle={styles.content}>
         <View style={styles.titleRow}>
           <View>
-            <Text style={styles.title}>The Arena</Text>
-            <Text style={styles.subtitle}>Configure your challenge</Text>
+            <Text style={styles.title}>Practice</Text>
+            <Text style={styles.subtitle}>Build a focused session from your saved words.</Text>
           </View>
         </View>
 
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>📝 Challenge Mode</Text>
+          <Text style={styles.sectionTitle}>Question type</Text>
           <View style={styles.modeRow}>
             <TouchableOpacity
               style={[styles.modeButton, challengeMode === '4choice' && styles.modeButtonActive]}
@@ -318,7 +319,7 @@ export const ArenaScreen: React.FC<ArenaScreenProps> = ({ navigation }) => {
         </View>
 
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>📊 Word Count: {customWordCount || wordCount}</Text>
+          <Text style={styles.sectionTitle}>Questions · {customWordCount || wordCount}</Text>
           <View style={styles.countRow}>
             {[5, 10, 15, 20].map(count => (
               <TouchableOpacity
@@ -351,7 +352,7 @@ export const ArenaScreen: React.FC<ArenaScreenProps> = ({ navigation }) => {
         </View>
 
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>🎯 Mode</Text>
+          <Text style={styles.sectionTitle}>Choose words from</Text>
           <View style={styles.modeRow}>
             <TouchableOpacity
               style={[styles.modeButton, mode === 'single' && styles.modeButtonActive]}
@@ -433,7 +434,7 @@ export const ArenaScreen: React.FC<ArenaScreenProps> = ({ navigation }) => {
 
         <View style={styles.songGrid}>
           {availableSongs.map(song => {
-            const songSources = sources.filter(src => src.songTitle === song.title);
+            const songSources = sources.filter((source) => isSourceForSong(source, song));
             const wordCount = [...new Set(songSources.map(s => s.wordId))].length;
             const isSelected = mode === 'mixed' ? selectedSongs.some(s => s.id === song.id) : selectedSong?.id === song.id;
             
@@ -470,7 +471,9 @@ export const ArenaScreen: React.FC<ArenaScreenProps> = ({ navigation }) => {
         <TouchableOpacity
           style={[
             styles.startButton,
-            (mode === 'single' && !selectedSong) || (mode === 'mixed' && selectedSongs.length === 0) && styles.startButtonDisabled
+            ((mode === 'single' && !selectedSong) ||
+              (mode === 'mixed' && selectedSongs.length === 0)) &&
+              styles.startButtonDisabled,
           ]}
           onPress={() => {
             if (mode === 'single' && !selectedSong) {

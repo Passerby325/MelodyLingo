@@ -138,6 +138,7 @@ export interface AnswerEvaluation {
   isCorrect: boolean;
   score: number;
   feedback: string;
+  correctAnswer?: string;
   error?: string;
 }
 
@@ -197,15 +198,13 @@ export const generatePracticeSentence = async (
   word: string,
   meaning: string,
   existingWords: string[],
-  settings?: UserSettings,
-  replaceWord?: string
+  settings?: UserSettings
 ): Promise<PracticeSentence> => {
   try {
     const otherWords = existingWords.filter(w => w.toLowerCase() !== word.toLowerCase());
     const shuffledOthers = otherWords.sort(() => Math.random() - 0.5).slice(0, 3);
     const options = [word, ...shuffledOthers].sort(() => Math.random() - 0.5);
 
-    const replaceWordStr = replaceWord || meaning.split('：')[0] || meaning.split(':')[0] || '';
     const prompt = `Create a practice sentence for the English word "${word}" (meaning: ${meaning}).
 
 Requirements:
@@ -283,7 +282,7 @@ export const evaluateTranslation = async (
   userAnswer: string,
   sentenceZh: string,
   settings?: UserSettings
-): Promise<{ isCorrect: boolean; score: number; correctAnswer: string; feedback: string; error?: string }> => {
+): Promise<AnswerEvaluation> => {
   try {
     const prompt = `Evaluate if the user's English translation is correct for the Chinese sentence: "${sentenceZh}"
 

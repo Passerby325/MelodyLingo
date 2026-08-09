@@ -44,6 +44,10 @@ export const callAI = async (
       const apiKey = geminiApiKey || '';
       const modelName = geminiModel || 'gemini-2.5-flash-lite';
 
+      if (!apiKey) {
+        return { text: '', error: 'Gemini API key is missing' };
+      }
+
       const genAI = createGeminiClient(apiKey);
       const model = genAI.getGenerativeModel({ model: modelName });
 
@@ -106,9 +110,9 @@ export const callAI = async (
     }
 
     return { text: '', error: 'Unknown API provider' };
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('AI API error:', error);
-    const errorMessage = error?.message || error?.toString() || 'Unknown error';
+    const errorMessage = error instanceof Error ? error.message : String(error);
     return { text: '', error: `API请求失败: ${errorMessage}` };
   }
 };

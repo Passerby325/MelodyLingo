@@ -25,7 +25,7 @@ import {
 import { COLORS } from '../constants';
 import { useAppStore } from '../store';
 import { WrongAnswer } from '../types';
-import { evaluateAnswer, evaluateTranslation } from '../services/gemini';
+import { AnswerEvaluation, evaluateAnswer, evaluateTranslation } from '../services/gemini';
 
 /** 页面Props类型定义 */
 interface ReviewScreenProps {
@@ -67,7 +67,7 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({ navigation }) => {
   const [isEvaluating, setIsEvaluating] = useState(false);
   
   // AI 评估结果
-  const [result, setResult] = useState<{ isCorrect: boolean; score: number; feedback: string } | null>(null);
+  const [result, setResult] = useState<AnswerEvaluation | null>(null);
   
   // 当前练习的错题列表
   const [practiceAnswers, setPracticeAnswers] = useState<WrongAnswer[]>([]);
@@ -178,7 +178,7 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({ navigation }) => {
     setIsEvaluating(true);
     
     try {
-      let evalResult: { isCorrect: boolean; score: number; feedback: string };
+      let evalResult: AnswerEvaluation;
       
       // 根据错题类型选择评估函数
       if (currentItem.errorType === 'translate') {

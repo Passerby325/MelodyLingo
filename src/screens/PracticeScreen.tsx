@@ -13,22 +13,19 @@ import {
 import { COLORS } from '../constants';
 import { useAppStore } from '../store';
 import { Word } from '../types';
-import { generatePracticeSentence, evaluateAnswer, generateTranslateQuestion, evaluateTranslation } from '../services/gemini';
+import {
+  AnswerEvaluation,
+  PracticeSentence,
+  TranslateQuestion,
+  evaluateAnswer,
+  evaluateTranslation,
+  generatePracticeSentence,
+  generateTranslateQuestion,
+} from '../services/gemini';
 
 type WordRange = 'all' | 'learning' | 'mastered';
 type PracticeMode = '4choice' | 'fill' | 'translate';
 type PracticeStep = 'select' | 'practice';
-
-interface PracticeSentence {
-  sentence: string;
-  sentenceZh: string;
-  replaceWord: string;
-}
-
-interface TranslateQuestion {
-  word: string;
-  sentenceZh: string;
-}
 
 interface PracticeScreenProps {
   navigation: any;
@@ -48,7 +45,7 @@ export const PracticeScreen: React.FC<PracticeScreenProps> = ({ navigation }) =>
   const [userAnswer, setUserAnswer] = useState('');
   const [practiceSentence, setPracticeSentence] = useState<PracticeSentence | null>(null);
   const [translateQuestion, setTranslateQuestion] = useState<TranslateQuestion | null>(null);
-  const [practiceResult, setPracticeResult] = useState<{ isCorrect: boolean; score: number; feedback: string; userAnswer?: string; correctAnswer?: string } | null>(null);
+  const [practiceResult, setPracticeResult] = useState<AnswerEvaluation | null>(null);
   const [isEvaluating, setIsEvaluating] = useState(false);
   const [selectedAnswer, setSelectedAnswer] = useState<string | null>(null);
   const [options, setOptions] = useState<string[]>([]);
@@ -141,8 +138,7 @@ export const PracticeScreen: React.FC<PracticeScreenProps> = ({ navigation }) =>
     setSelectedAnswer(null);
     
     const otherWords = allWords.filter(w => w.id !== word.id).map(w => w.word);
-    const replaceWord = word.meaning.split('：')[0] || word.meaning.split(':')[0] || '';
-    const result = await generatePracticeSentence(word.word, word.meaning, otherWords, settings, replaceWord);
+    const result = await generatePracticeSentence(word.word, word.meaning, otherWords, settings);
     if (result.error) {
       Alert.alert('API Request Failed', result.error);
       return;
@@ -191,7 +187,7 @@ export const PracticeScreen: React.FC<PracticeScreenProps> = ({ navigation }) =>
     setIsEvaluating(true);
     
     try {
-      let result: { isCorrect: boolean; score: number; feedback: string; userAnswer?: string; correctAnswer?: string };
+      let result: AnswerEvaluation;
       
       if (practiceMode === 'translate' && translateQuestion) {
         const evalResult = await evaluateTranslation(
@@ -215,7 +211,7 @@ export const PracticeScreen: React.FC<PracticeScreenProps> = ({ navigation }) =>
             word: currentWord.word,
             meaning: currentWord.meaning,
             userAnswer: userAnswer.trim(),
-            correctAnswer: result.correctAnswer,
+            correctAnswer: result.correctAnswer ?? currentWord.word,
             sentence: translateQuestion.sentenceZh,
             sentenceEn: '',
             score: result.score,
@@ -424,7 +420,7 @@ export const PracticeScreen: React.FC<PracticeScreenProps> = ({ navigation }) =>
         <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backButton}>
           <Text style={styles.backButtonText}>← Back</Text>
         </TouchableOpacity>
-        <Text style={styles.title}>✏️ Practice</Text>
+        <Text style={styles.title}>Custom practice</Text>
       </View>
 
       <ScrollView style={styles.selectContainer} contentContainerStyle={styles.selectContent}>
@@ -631,6 +627,9 @@ const styles = StyleSheet.create({
     color: COLORS.textMuted,
     marginTop: 8,
   },
+  optionsGrid: {
+    gap: 8,
+  },
   optionButton: {
     backgroundColor: COLORS.surface,
     padding: 14,
@@ -646,11 +645,6 @@ const styles = StyleSheet.create({
   optionWrong: {
     backgroundColor: '#F4433640',
     borderColor: '#F44336',
-  },
-  optionText: {
-    fontSize: 16,
-    color: COLORS.text,
-    textAlign: 'center',
   },
   optionTextSelected: {
     fontWeight: '600',

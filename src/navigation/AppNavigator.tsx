@@ -21,11 +21,11 @@ const MainStack = createStackNavigator();
 
 const TabIcon = ({ name, focused }: { name: string; focused: boolean }) => {
   const icons: Record<string, string> = {
-    Factory: '🏭',
-    Arena: '⚔️',
-    Treasury: '💎',
-    Others: '📚',
-    Control: '⚙️',
+    Factory: '♫',
+    Arena: '◎',
+    Treasury: 'Aa',
+    Others: '▤',
+    Control: '⚙',
   };
 
   return (
@@ -62,11 +62,11 @@ const TabNavigator = () => {
         ),
       })}
     >
-      <Tab.Screen name="Factory" component={FactoryScreen} />
-      <Tab.Screen name="Arena" component={ArenaScreen} />
-      <Tab.Screen name="Treasury" component={TreasuryScreen} />
-      <Tab.Screen name="Others" component={OthersStackScreen} />
-      <Tab.Screen name="Control" component={ControlScreen} />
+      <Tab.Screen name="Factory" component={FactoryScreen} options={{ tabBarLabel: 'Import' }} />
+      <Tab.Screen name="Arena" component={ArenaScreen} options={{ tabBarLabel: 'Practice' }} />
+      <Tab.Screen name="Treasury" component={TreasuryScreen} options={{ tabBarLabel: 'Words' }} />
+      <Tab.Screen name="Others" component={OthersStackScreen} options={{ tabBarLabel: 'Library' }} />
+      <Tab.Screen name="Control" component={ControlScreen} options={{ tabBarLabel: 'Settings' }} />
     </Tab.Navigator>
   );
 };
@@ -86,20 +86,21 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.surface,
     borderTopColor: COLORS.border,
     borderTopWidth: 1,
-    height: 80,
-    paddingBottom: 20,
-    paddingTop: 10,
+    height: 68,
+    paddingBottom: 8,
+    paddingTop: 8,
   },
   tabLabel: {
-    fontSize: 12,
-    fontWeight: '500',
+    fontSize: 11,
+    fontWeight: '600',
   },
   tabIcon: {
     alignItems: 'center',
     justifyContent: 'center',
   },
   icon: {
-    fontSize: 24,
+    fontSize: 20,
+    fontWeight: '700',
     opacity: 0.6,
   },
   iconFocused: {

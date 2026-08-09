@@ -164,11 +164,11 @@ export const ControlScreen: React.FC<ControlScreenProps> = ({ navigation }) => {
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-      <Text style={styles.title}>The Control</Text>
-      <Text style={styles.subtitle}>Your personal laboratory</Text>
+      <Text style={styles.title}>Settings</Text>
+      <Text style={styles.subtitle}>Choose your AI provider and keep learning data under control.</Text>
 
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>📊 Learning Stats</Text>
+        <Text style={styles.sectionTitle}>Learning progress</Text>
         <View style={styles.statsContainer}>
           <View style={styles.statCard}>
             <Text style={styles.statValue}>{totalCount}</Text>
@@ -188,7 +188,7 @@ export const ControlScreen: React.FC<ControlScreenProps> = ({ navigation }) => {
       </View>
 
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>🤖 AI Provider</Text>
+        <Text style={styles.sectionTitle}>AI provider</Text>
         <View style={styles.providerContainer}>
           <TouchableOpacity
             style={[styles.providerButton, selectedProvider === 'gemini' && styles.providerButtonActive]}
@@ -221,7 +221,7 @@ export const ControlScreen: React.FC<ControlScreenProps> = ({ navigation }) => {
       </View>
 
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>🔑 API Key</Text>
+        <Text style={styles.sectionTitle}>API key</Text>
         {selectedProvider === 'gemini' ? (
           <View style={styles.settingCard}>
             <TextInput
@@ -233,7 +233,7 @@ export const ControlScreen: React.FC<ControlScreenProps> = ({ navigation }) => {
               secureTextEntry
             />
             <Text style={styles.apiHint}>
-              Default key pre-configured. Get your own from Google AI Studio
+              Stored securely on supported mobile devices. Web session keys are not persisted.
             </Text>
           </View>
         ) : selectedProvider === 'nvidia' ? (
@@ -268,7 +268,7 @@ export const ControlScreen: React.FC<ControlScreenProps> = ({ navigation }) => {
       </View>
 
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>📋 Model</Text>
+        <Text style={styles.sectionTitle}>Model</Text>
         <View style={styles.modelContainer}>
           {currentModels.map((model) => (
             <TouchableOpacity
@@ -305,7 +305,7 @@ export const ControlScreen: React.FC<ControlScreenProps> = ({ navigation }) => {
           disabled={quotaStatus === 'checking'}
         >
           <Text style={styles.quotaButtonText}>
-            {quotaStatus === 'checking' ? '⏳ Checking...' : quotaStatus === 'ok' ? '✓ API OK' : quotaStatus === 'error' ? '✗ Check Failed' : '🔍 Test API'}
+            {quotaStatus === 'checking' ? 'Checking...' : quotaStatus === 'ok' ? '✓ API OK' : quotaStatus === 'error' ? 'Check failed' : 'Test connection'}
           </Text>
         </TouchableOpacity>
         {quotaError ? (
@@ -314,7 +314,7 @@ export const ControlScreen: React.FC<ControlScreenProps> = ({ navigation }) => {
       </View>
 
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>🎵 Translation Style</Text>
+        <Text style={styles.sectionTitle}>Translation style</Text>
         <View style={styles.styleOptions}>
           <TouchableOpacity
             style={[styles.styleButton, selectedStyle === 'lyric' && styles.styleButtonActive]}
@@ -344,11 +344,11 @@ export const ControlScreen: React.FC<ControlScreenProps> = ({ navigation }) => {
       </View>
 
       <TouchableOpacity style={styles.saveButton} onPress={handleSaveSettings}>
-        <Text style={styles.saveButtonText}>💾 Save Settings</Text>
+        <Text style={styles.saveButtonText}>Save changes</Text>
       </TouchableOpacity>
 
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>🚫 Blacklist Manager</Text>
+        <Text style={styles.sectionTitle}>Excluded words</Text>
         <Text style={styles.sectionDescription}>
           Words in blacklist will be skipped during AI extraction
         </Text>
@@ -386,7 +386,7 @@ export const ControlScreen: React.FC<ControlScreenProps> = ({ navigation }) => {
       </View>
 
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>🗑️ Clear All Data</Text>
+        <Text style={styles.sectionTitle}>Clear learning data</Text>
         <Text style={styles.sectionDescription}>
           This will delete all words, sources, songs, and wrong answers. This action cannot be undone.
         </Text>
@@ -410,12 +410,12 @@ export const ControlScreen: React.FC<ControlScreenProps> = ({ navigation }) => {
             );
           }}
         >
-          <Text style={styles.dangerButtonText}>🗑️ Clear All Data</Text>
+          <Text style={styles.dangerButtonText}>Clear all learning data</Text>
         </TouchableOpacity>
       </View>
 
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>ℹ️ About</Text>
+        <Text style={styles.sectionTitle}>About</Text>
         <View style={styles.aboutCard}>
           <Text style={styles.appName}>MelodyLingo</Text>
           <Text style={styles.appVersion}>Version 1.0.0 (MVP)</Text>

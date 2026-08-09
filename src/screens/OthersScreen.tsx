@@ -14,18 +14,21 @@ interface OthersScreenProps {
 export const OthersScreen: React.FC<OthersScreenProps> = ({ navigation }) => {
   const menuItems = [
     {
-      title: 'Imported song',
-      icon: '📖',
+      title: 'Imported songs',
+      subtitle: 'Browse lyrics and vocabulary sets',
+      icon: '♫',
       screen: 'History',
     },
     {
-      title: 'Review',
-      icon: '📝',
+      title: 'Mistakes',
+      subtitle: 'Retry answers that need attention',
+      icon: '↺',
       screen: 'Review',
     },
     {
-      title: 'Practice',
-      icon: '✏️',
+      title: 'Custom practice',
+      subtitle: 'Choose a range, mode, and session length',
+      icon: '◎',
       screen: 'Practice',
     },
   ];
@@ -33,7 +36,8 @@ export const OthersScreen: React.FC<OthersScreenProps> = ({ navigation }) => {
   return (
     <View style={styles.container}>
       <View style={styles.header}>
-        <Text style={styles.title}>📚 Others</Text>
+        <Text style={styles.title}>Library</Text>
+        <Text style={styles.subtitle}>Your songs, mistakes, and custom sessions.</Text>
       </View>
 
       <View style={styles.menuContainer}>
@@ -48,6 +52,7 @@ export const OthersScreen: React.FC<OthersScreenProps> = ({ navigation }) => {
             </View>
             <View style={styles.menuTextContainer}>
               <Text style={styles.menuTitle}>{item.title}</Text>
+              <Text style={styles.menuSubtitle}>{item.subtitle}</Text>
             </View>
             <Text style={styles.arrow}>›</Text>
           </TouchableOpacity>
@@ -72,6 +77,11 @@ const styles = StyleSheet.create({
     fontSize: 28,
     fontWeight: 'bold',
     color: COLORS.text,
+  },
+  subtitle: {
+    marginTop: 6,
+    color: COLORS.textSecondary,
+    fontSize: 14,
   },
   menuContainer: {
     paddingHorizontal: 16,

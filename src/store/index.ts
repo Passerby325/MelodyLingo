@@ -1,13 +1,14 @@
 import { create } from 'zustand';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Word, Source, Song, BlacklistItem, UserStats, UserSettings, DEFAULT_SETTINGS, WrongAnswer } from '../types';
+import { SettingsStorage } from '../services/settingsStorage';
+import { deleteSong as removeSong, deleteWords as removeWords, importSong } from '../domain/library';
+import { BlacklistItem, ExtractedVocabulary, Source, Song, UserSettings, UserStats, Word, WrongAnswer, DEFAULT_SETTINGS } from '../types';
 
 const STATS_KEY = '@melody_stats';
 const WORDS_KEY = '@melody_words';
 const SOURCES_KEY = '@melody_sources';
 const SONGS_KEY = '@melody_songs';
 const BLACKLIST_KEY = '@melody_blacklist';
-const SETTINGS_KEY = '@melody_settings';
 const WRONG_ANSWERS_KEY = '@melody_wrong_answers';
 
 interface AppState {
@@ -20,9 +21,9 @@ interface AppState {
   settings: UserSettings;
   isLoading: boolean;
 
-  addWord: (word: Word) => void;
-  addSource: (source: Source) => void;
-  addSong: (song: Song) => void;
+  importSongVocabulary: (song: Song, vocabulary: ExtractedVocabulary[]) => Promise<void>;
+  deleteWords: (wordIds: string[]) => Promise<void>;
+  deleteSong: (songId: string) => Promise<void>;
   updateWord: (id: string, updates: Partial<Word>) => void;
   addToBlacklist: (word: string) => void;
   removeFromBlacklist: (id: string) => void;
@@ -51,23 +52,35 @@ export const useAppStore = create<AppState>((set, get) => ({
   settings: DEFAULT_SETTINGS,
   isLoading: true,
 
-  addWord: (word) => set((state) => {
-    const newWords = [...state.words, word];
-    AsyncStorage.setItem(WORDS_KEY, JSON.stringify(newWords));
-    return { words: newWords };
-  }),
+  importSongVocabulary: async (song, vocabulary) => {
+    const current = get();
+    const next = importSong(current, song, vocabulary);
+    set(next);
+    await AsyncStorage.multiSet([
+      [WORDS_KEY, JSON.stringify(next.words)],
+      [SOURCES_KEY, JSON.stringify(next.sources)],
+      [SONGS_KEY, JSON.stringify(next.songs)],
+    ]);
+  },
 
-  addSource: (source) => set((state) => {
-    const newSources = [...state.sources, source];
-    AsyncStorage.setItem(SOURCES_KEY, JSON.stringify(newSources));
-    return { sources: newSources };
-  }),
+  deleteWords: async (wordIds) => {
+    const next = removeWords(get(), wordIds);
+    set(next);
+    await AsyncStorage.multiSet([
+      [WORDS_KEY, JSON.stringify(next.words)],
+      [SOURCES_KEY, JSON.stringify(next.sources)],
+    ]);
+  },
 
-  addSong: (song) => set((state) => {
-    const newSongs = [...state.songs, song];
-    AsyncStorage.setItem(SONGS_KEY, JSON.stringify(newSongs));
-    return { songs: newSongs };
-  }),
+  deleteSong: async (songId) => {
+    const next = removeSong(get(), songId);
+    set(next);
+    await AsyncStorage.multiSet([
+      [WORDS_KEY, JSON.stringify(next.words)],
+      [SOURCES_KEY, JSON.stringify(next.sources)],
+      [SONGS_KEY, JSON.stringify(next.songs)],
+    ]);
+  },
 
   updateWord: async (id, updates) => {
     const newWords = get().words.map((w) => (w.id === id ? { ...w, ...updates } : w));
@@ -110,13 +123,13 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   loadData: async () => {
     try {
-      const [statsData, wordsData, sourcesData, songsData, blacklistData, settingsData, wrongAnswersData] = await Promise.all([
+      const [statsData, wordsData, sourcesData, songsData, blacklistData, settings, wrongAnswersData] = await Promise.all([
         AsyncStorage.getItem(STATS_KEY),
         AsyncStorage.getItem(WORDS_KEY),
         AsyncStorage.getItem(SOURCES_KEY),
         AsyncStorage.getItem(SONGS_KEY),
         AsyncStorage.getItem(BLACKLIST_KEY),
-        AsyncStorage.getItem(SETTINGS_KEY),
+        SettingsStorage.load(),
         AsyncStorage.getItem(WRONG_ANSWERS_KEY),
       ]);
 
@@ -127,7 +140,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         songs: songsData ? JSON.parse(songsData) : [],
         blacklist: blacklistData ? JSON.parse(blacklistData) : [],
         wrongAnswers: wrongAnswersData ? JSON.parse(wrongAnswersData) : [],
-        settings: settingsData ? { ...DEFAULT_SETTINGS, ...JSON.parse(settingsData) } : DEFAULT_SETTINGS,
+        settings,
         isLoading: false,
       });
     } catch (error) {
@@ -147,7 +160,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   updateSettings: async (updates) => {
     const newSettings = { ...get().settings, ...updates };
     set({ settings: newSettings });
-    await AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify(newSettings));
+    await SettingsStorage.save(newSettings);
   },
 
   clearAllData: async () => {

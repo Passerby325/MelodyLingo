@@ -11,6 +11,7 @@ export interface Word {
 
 export interface Source {
   id: string;
+  songId?: string;
   wordId: string;
   songTitle: string;
   artist: string;
@@ -59,16 +60,18 @@ export interface WrongAnswer {
 }
 
 export interface ProcessResult {
-  words: Array<{
-    word: string;
-    meaning: string;
-    level: string;
-    example: string;
-    exampleZh: string;
-    sentence: string;
-    sentenceEn: string;
-    replaceWord: string;
-  }>;
+  words: ExtractedVocabulary[];
+}
+
+export interface ExtractedVocabulary {
+  word: string;
+  meaning: string;
+  level: string;
+  example: string;
+  exampleZh: string;
+  sentence: string;
+  sentenceEn: string;
+  replaceWord: string;
 }
 
 export type ApiProvider = 'gemini' | 'nvidia' | 'opencode';

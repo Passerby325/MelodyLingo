@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import { COLORS } from '../constants';
 import { useAppStore } from '../store';
-import { StorageService } from '../services/storage';
+import { isSourceForSong } from '../domain/library';
 import { Song } from '../types';
 
 interface HistoryScreenProps {
@@ -20,14 +20,14 @@ interface HistoryScreenProps {
 }
 
 export const HistoryScreen: React.FC<HistoryScreenProps> = ({ navigation }) => {
-  const { songs, words, sources } = useAppStore();
+  const { songs, words, sources, deleteSong } = useAppStore();
   const [selectedSong, setSelectedSong] = useState<Song | null>(null);
   const [modalVisible, setModalVisible] = useState(false);
 
   const getWordCountForSong = (songId: string) => {
     const song = songs.find((s) => s.id === songId);
     if (!song) return 0;
-    const songSources = sources.filter((s) => s.songTitle === song.title);
+    const songSources = sources.filter((source) => isSourceForSong(source, song));
     const uniqueWords = new Set(songSources.map((s) => s.wordId));
     return uniqueWords.size;
   };
@@ -52,24 +52,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({ navigation }) => {
           text: 'Delete',
           style: 'destructive',
           onPress: async () => {
-            const songSources = sources.filter((s) => s.songTitle === song.title);
-            const songWordIds = new Set(songSources.map((s) => s.wordId));
-            
-            const remainingSources = sources.filter((s) => s.songTitle !== song.title);
-            const otherWordIds = new Set(remainingSources.map((s) => s.wordId));
-            
-            const wordsToDelete = [...songWordIds].filter((id) => !otherWordIds.has(id));
-            
-            const updatedSongs = songs.filter((s) => s.id !== song.id);
-            const updatedSources = sources.filter((s) => s.songTitle !== song.title);
-            const updatedWords = words.filter((w) => !wordsToDelete.includes(w.id));
-            
-            await StorageService.saveSongs(updatedSongs);
-            await StorageService.saveSources(updatedSources);
-            await StorageService.saveWords(updatedWords);
-            
-            useAppStore.setState({ songs: updatedSongs, sources: updatedSources, words: updatedWords });
-            
+            await deleteSong(song.id);
             if (selectedSong?.id === song.id) {
               setModalVisible(false);
               setSelectedSong(null);
@@ -173,7 +156,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({ navigation }) => {
 
                   <Text style={[styles.sectionLabel, styles.sectionMargin]}>Words ({getWordCountForSong(selectedSong.id)}):</Text>
                   {sources
-                    .filter((s) => s.songTitle === selectedSong.title)
+                    .filter((source) => isSourceForSong(source, selectedSong))
                     .reduce((unique: any[], source, index, arr) => {
                       if (!unique.find((u) => u.wordId === source.wordId)) {
                         const word = words.find((w) => w.id === source.wordId);

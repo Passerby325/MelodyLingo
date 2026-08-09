@@ -1,17 +1,17 @@
 export const COLORS = {
-  primary: '#6366F1',
-  primaryDark: '#4F46E5',
-  secondary: '#8B5CF6',
+  primary: '#7C6CF6',
+  primaryDark: '#6557E8',
+  secondary: '#46C2FF',
   success: '#10B981',
   warning: '#F59E0B',
   error: '#EF4444',
-  background: '#0F172A',
-  surface: '#1E293B',
-  surfaceLight: '#334155',
+  background: '#0B1020',
+  surface: '#151D32',
+  surfaceLight: '#22304D',
   text: '#F8FAFC',
-  textSecondary: '#94A3B8',
-  textMuted: '#64748B',
-  border: '#475569',
+  textSecondary: '#A7B2C8',
+  textMuted: '#7E8AA3',
+  border: '#2F3D5C',
 };
 
 export const API_CONFIG = {

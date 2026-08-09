@@ -11,9 +11,8 @@ import {
 } from 'react-native';
 import { COLORS } from '../constants';
 import { extractVocabulary } from '../services/gemini';
-import { StorageService } from '../services/storage';
 import { useAppStore } from '../store';
-import { Word, Source, Song } from '../types';
+import { ExtractedVocabulary, Song } from '../types';
 
 interface FactoryScreenProps {
   navigation: any;
@@ -26,7 +25,14 @@ export const FactoryScreen: React.FC<FactoryScreenProps> = ({ navigation }) => {
   const [progress, setProgress] = useState('');
   const [progressPercent, setProgressPercent] = useState(0);
   
-  const { addWord, addSource, addSong, blacklist, words, sources, songs, settings } = useAppStore();
+  const { importSongVocabulary, blacklist, settings } = useAppStore();
+  const activeApiKey =
+    settings.apiProvider === 'gemini'
+      ? settings.geminiApiKey
+      : settings.apiProvider === 'nvidia'
+        ? settings.nvidiaApiKey
+        : settings.opencodeApiKey;
+  const isAiReady = Boolean(activeApiKey);
 
   const handleProcess = async () => {
     if (!songTitle.trim() || !lyrics.trim()) {
@@ -58,7 +64,7 @@ export const FactoryScreen: React.FC<FactoryScreenProps> = ({ navigation }) => {
       const mergedLines = mergeShortLines(lines);
       const uniqueLyrics = [...new Set(mergedLines)].join('\n');
       
-      const allWords: Array<{ word: string; meaning: string; level: string; example: string; exampleZh: string; sentence: string; sentenceEn: string; replaceWord: string }> = [];
+      const allWords: ExtractedVocabulary[] = [];
       let requestCount = 0;
       const maxRequests = 3;
 
@@ -72,7 +78,6 @@ export const FactoryScreen: React.FC<FactoryScreenProps> = ({ navigation }) => {
         
         if (result.error) {
           Alert.alert('API请求失败', result.error);
-          setIsExtracting(false);
           return;
         }
         
@@ -108,74 +113,9 @@ export const FactoryScreen: React.FC<FactoryScreenProps> = ({ navigation }) => {
         status: 'completed',
         createdAt: Date.now(),
       };
-      addSong(newSong);
-
       setProgressPercent(85);
-
-      const existingWords = await StorageService.getWords();
-      const existingSources = await StorageService.getSources();
-
-      for (const vocabWord of allWords) {
-        const existingWord = existingWords.find(
-          (w) => w.word.toLowerCase() === vocabWord.word.toLowerCase()
-        );
-
-        if (existingWord) {
-          const isSourceDuplicate = existingSources.some(
-            (s) => s.wordId === existingWord.id && 
-                   s.lyricSentence === vocabWord.sentence
-          );
-          
-          if (!isSourceDuplicate) {
-            const newSource: Source = {
-              id: Date.now().toString() + Math.random(),
-              wordId: existingWord.id,
-              songTitle: songTitle,
-              artist: '',
-              lyricSentence: vocabWord.sentence || '',
-              lyricSentenceEn: vocabWord.sentenceEn || '',
-              lyricTranslated: vocabWord.meaning,
-              replaceWord: vocabWord.replaceWord || '',
-            };
-            existingSources.push(newSource);
-            addSource(newSource);
-          }
-        } else {
-          const wordId = Date.now().toString() + Math.random();
-          const wordLevel = vocabWord.level || 'B2';
-          const newWord: Word = {
-            id: wordId,
-            word: vocabWord.word,
-            meaning: vocabWord.meaning,
-            example: vocabWord.example,
-            exampleZh: vocabWord.exampleZh || '',
-            level: wordLevel,
-            isMastered: false,
-            createdAt: Date.now(),
-          };
-          existingWords.push(newWord);
-          addWord(newWord);
-
-          const newSource: Source = {
-            id: Date.now().toString() + Math.random(),
-            wordId: wordId,
-            songTitle: songTitle,
-            artist: '',
-            lyricSentence: vocabWord.sentence || '',
-            lyricSentenceEn: vocabWord.sentenceEn || '',
-            lyricTranslated: vocabWord.meaning,
-            replaceWord: vocabWord.replaceWord || '',
-          };
-          existingSources.push(newSource);
-          addSource(newSource);
-        }
-      }
-
+      await importSongVocabulary(newSong, allWords);
       setProgressPercent(95);
-
-      await StorageService.saveWords(existingWords);
-      await StorageService.saveSources(existingSources);
-      await StorageService.saveSongs([...songs, newSong]);
 
       setProgressPercent(100);
       setProgress('Done!');
@@ -200,11 +140,27 @@ export const FactoryScreen: React.FC<FactoryScreenProps> = ({ navigation }) => {
     <View style={styles.container}>
       <View style={styles.header}>
         <View>
-          <Text style={styles.title}>The Factory</Text>
-          <Text style={styles.subtitle}>Import your favorite song</Text>
+          <Text style={styles.eyebrow}>MELODYLINGO</Text>
+          <Text style={styles.title}>Import a song</Text>
+          <Text style={styles.subtitle}>Turn lyrics you love into vocabulary you remember.</Text>
         </View>
       </View>
       <ScrollView contentContainerStyle={styles.content}>
+        <View style={[styles.setupCard, isAiReady && styles.setupCardReady]}>
+          <View style={styles.setupCopy}>
+            <Text style={styles.setupTitle}>
+              {isAiReady ? 'AI is ready' : 'Connect an AI provider'}
+            </Text>
+            <Text style={styles.setupText}>
+              {isAiReady
+                ? `${settings.apiProvider} · ${settings.aiStyle} style`
+                : 'Add an API key before importing your first song.'}
+            </Text>
+          </View>
+          <TouchableOpacity style={styles.setupButton} onPress={() => navigation.navigate('Control')}>
+            <Text style={styles.setupButtonText}>{isAiReady ? 'Manage' : 'Set up'}</Text>
+          </TouchableOpacity>
+        </View>
 
         <View style={styles.inputGroup}>
           <Text style={styles.label}>Song Title</Text>
@@ -250,7 +206,7 @@ export const FactoryScreen: React.FC<FactoryScreenProps> = ({ navigation }) => {
           disabled={isProcessing}
         >
           <Text style={styles.buttonText}>
-            {isProcessing ? 'Processing...' : '✨ Extract Vocabulary'}
+            {isProcessing ? 'Processing...' : 'Create vocabulary set'}
           </Text>
         </TouchableOpacity>
       </ScrollView>
@@ -293,10 +249,56 @@ const styles = StyleSheet.create({
     color: COLORS.text,
     marginBottom: 8,
   },
+  eyebrow: {
+    marginBottom: 8,
+    color: COLORS.secondary,
+    fontSize: 12,
+    fontWeight: '800',
+    letterSpacing: 1.8,
+  },
   subtitle: {
     fontSize: 16,
     color: COLORS.textSecondary,
     marginBottom: 0,
+  },
+  setupCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 22,
+    padding: 14,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: COLORS.warning,
+    backgroundColor: COLORS.surface,
+  },
+  setupCardReady: {
+    borderColor: COLORS.success,
+  },
+  setupCopy: {
+    flex: 1,
+    paddingRight: 12,
+  },
+  setupTitle: {
+    marginBottom: 3,
+    color: COLORS.text,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  setupText: {
+    color: COLORS.textSecondary,
+    fontSize: 12,
+    lineHeight: 18,
+  },
+  setupButton: {
+    paddingHorizontal: 13,
+    paddingVertical: 9,
+    borderRadius: 10,
+    backgroundColor: COLORS.surfaceLight,
+  },
+  setupButtonText: {
+    color: COLORS.text,
+    fontSize: 13,
+    fontWeight: '700',
   },
   inputGroup: {
     marginBottom: 20,

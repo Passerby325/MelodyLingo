@@ -15,9 +15,16 @@ import {
 } from 'react-native';
 import { COLORS } from '../constants';
 import { useAppStore } from '../store';
-import { StorageService } from '../services/storage';
-import { Word, Source } from '../types';
-import { generatePracticeSentence, evaluateAnswer, generateTranslateQuestion, evaluateTranslation } from '../services/gemini';
+import { Source, Word } from '../types';
+import {
+  AnswerEvaluation,
+  PracticeSentence,
+  TranslateQuestion,
+  evaluateAnswer,
+  evaluateTranslation,
+  generatePracticeSentence,
+  generateTranslateQuestion,
+} from '../services/gemini';
 
 type SortMode = 'order' | 'song' | 'created';
 type FilterMode = 'all' | 'learning' | 'mastered';
@@ -28,7 +35,7 @@ interface TreasuryScreenProps {
 }
 
 export const TreasuryScreen: React.FC<TreasuryScreenProps> = ({ navigation }) => {
-  const { words, sources, getSourcesForWord, updateWord, settings, addWrongAnswer } = useAppStore();
+  const { words, sources, deleteWords, getSourcesForWord, updateWord, settings, addWrongAnswer } = useAppStore();
   const flatListRef = useRef<FlatList<Word>>(null);
   const [selectedWord, setSelectedWord] = useState<Word | null>(null);
   const [modalVisible, setModalVisible] = useState(false);
@@ -40,11 +47,11 @@ export const TreasuryScreen: React.FC<TreasuryScreenProps> = ({ navigation }) =>
   const [practiceMode, setPracticeMode] = useState<'4choice' | 'fill' | 'translate'>('fill');
   const [practiceWords, setPracticeWords] = useState<Word[]>([]);
   const [practiceIndex, setPracticeIndex] = useState(0);
-  const [practiceSentence, setPracticeSentence] = useState<{sentence: string; sentenceZh: string; options: string[]} | null>(null);
-  const [translateQuestion, setTranslateQuestion] = useState<{word: string; sentenceZh: string} | null>(null);
+  const [practiceSentence, setPracticeSentence] = useState<PracticeSentence | null>(null);
+  const [translateQuestion, setTranslateQuestion] = useState<TranslateQuestion | null>(null);
   const [userAnswer, setUserAnswer] = useState('');
   const [isEvaluating, setIsEvaluating] = useState(false);
-  const [practiceResult, setPracticeResult] = useState<{isCorrect: boolean; score: number; feedback: string} | null>(null);
+  const [practiceResult, setPracticeResult] = useState<AnswerEvaluation | null>(null);
   const [practiceScore, setPracticeScore] = useState(0);
 
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
@@ -139,18 +146,18 @@ export const TreasuryScreen: React.FC<TreasuryScreenProps> = ({ navigation }) =>
   };
 
   const submitPracticeAnswer = async () => {
-    if ((!practiceSentence && practiceMode !== 'translate') || !userAnswer.trim()) return;
+    const activePracticeSentence = practiceSentence;
+    if ((!activePracticeSentence && practiceMode !== 'translate') || !userAnswer.trim()) return;
     
     const currentWord = practiceWords[practiceIndex];
     setIsEvaluating(true);
     
     try {
-      let result: { isCorrect: boolean; score: number; feedback: string };
+      let result: AnswerEvaluation;
       
       if (practiceMode === 'translate' && translateQuestion) {
         result = await evaluateTranslation(
           userAnswer.trim(),
-          translateQuestion.word,
           translateQuestion.sentenceZh,
           settings
         );
@@ -178,8 +185,8 @@ export const TreasuryScreen: React.FC<TreasuryScreenProps> = ({ navigation }) =>
         result = await evaluateAnswer(
           userAnswer.trim(),
           currentWord.word,
-          practiceSentence.sentence,
-          practiceSentence.sentenceZh,
+          activePracticeSentence!.sentence,
+          activePracticeSentence!.sentenceZh,
           currentWord.meaning,
           settings
         );
@@ -194,8 +201,8 @@ export const TreasuryScreen: React.FC<TreasuryScreenProps> = ({ navigation }) =>
             meaning: currentWord.meaning,
             userAnswer: userAnswer.trim(),
             correctAnswer: currentWord.word,
-            sentence: practiceSentence.sentence,
-            sentenceEn: practiceSentence.sentenceZh,
+            sentence: activePracticeSentence!.sentence,
+            sentenceEn: activePracticeSentence!.sentenceZh,
             score: result.score,
             feedback: result.feedback,
             songTitle: '',
@@ -274,13 +281,7 @@ export const TreasuryScreen: React.FC<TreasuryScreenProps> = ({ navigation }) =>
           text: 'Delete',
           style: 'destructive',
           onPress: async () => {
-            const updatedWords = words.filter((w) => !selectedWords.includes(w.id));
-            await StorageService.saveWords(updatedWords);
-            
-            const updatedSources = sources.filter((s) => !selectedWords.includes(s.wordId));
-            await StorageService.saveSources(updatedSources);
-
-            useAppStore.setState({ words: updatedWords, sources: updatedSources });
+            await deleteWords(selectedWords);
             setSelectedWords([]);
             setBatchMode(false);
           },
@@ -319,29 +320,6 @@ export const TreasuryScreen: React.FC<TreasuryScreenProps> = ({ navigation }) =>
     }
   };
 
-  const confirmDeleteWord = (wordId: string) => {
-    const word = words.find(w => w.id === wordId);
-    if (!word) return;
-
-    Alert.alert(
-      'Delete Word',
-      `Are you sure you want to delete "${word.word}"?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            const updatedWords = words.filter((w) => w.id !== wordId);
-            deleteWord(wordId);
-            const updatedSources = sources.filter((s) => s.wordId !== wordId);
-            setSources(updatedSources);
-          },
-        },
-      ]
-    );
-  };
-
   const handleDeleteWord = () => {
     if (!selectedWord) return;
 
@@ -354,13 +332,7 @@ export const TreasuryScreen: React.FC<TreasuryScreenProps> = ({ navigation }) =>
           text: 'Delete',
           style: 'destructive',
           onPress: async () => {
-            const updatedWords = words.filter((w) => w.id !== selectedWord.id);
-            await StorageService.saveWords(updatedWords);
-            
-            const updatedSources = sources.filter((s) => s.wordId !== selectedWord.id);
-            await StorageService.saveSources(updatedSources);
-
-            useAppStore.setState({ words: updatedWords, sources: updatedSources });
+            await deleteWords([selectedWord.id]);
             setModalVisible(false);
           },
         },
@@ -546,7 +518,7 @@ export const TreasuryScreen: React.FC<TreasuryScreenProps> = ({ navigation }) =>
     <View style={styles.container}>
       <View style={styles.header}>
         <View>
-          <Text style={styles.title}>The Treasury</Text>
+          <Text style={styles.title}>Word bank</Text>
           <Text style={styles.subtitle}>{words.length} words in your library</Text>
         </View>
         <View style={styles.headerButtons}>
@@ -610,7 +582,7 @@ export const TreasuryScreen: React.FC<TreasuryScreenProps> = ({ navigation }) =>
           style={[styles.sortButton, sortMode === 'song' && styles.sortButtonActive]}
           onPress={() => setSortMode('song')}
         >
-          <Text style={[styles.sortButtonText, sortMode === 'song' && styles.sortButtonTextActive]}>According to Song</Text>
+          <Text style={[styles.sortButtonText, sortMode === 'song' && styles.sortButtonTextActive]}>By song</Text>
         </TouchableOpacity>
         <TouchableOpacity 
           style={[styles.sortButton, sortMode === 'created' && styles.sortButtonActive]}
@@ -686,8 +658,8 @@ export const TreasuryScreen: React.FC<TreasuryScreenProps> = ({ navigation }) =>
                     <View style={styles.exampleSection}>
                       <Text style={styles.sectionLabel}>Example:</Text>
                       <Text style={styles.exampleText}>"{selectedWord.example}"</Text>
-                      {(selectedWord as any).exampleZh && (
-                        <Text style={styles.exampleZhText}>{(selectedWord as any).exampleZh}</Text>
+                      {selectedWord.exampleZh && (
+                        <Text style={styles.exampleZhText}>{selectedWord.exampleZh}</Text>
                       )}
                     </View>
 
@@ -1072,17 +1044,6 @@ const styles = StyleSheet.create({
   },
   masteredButtonTextActive: {
     color: '#fff',
-  },
-  deleteButton: {
-    backgroundColor: COLORS.error,
-    borderRadius: 12,
-    padding: 16,
-    alignItems: 'center',
-  },
-  deleteButtonText: {
-    color: COLORS.text,
-    fontSize: 16,
-    fontWeight: '600',
   },
   practiceButtonContainer: {
     flexDirection: 'row',
