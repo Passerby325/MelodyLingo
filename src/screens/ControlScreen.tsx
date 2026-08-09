@@ -421,7 +421,7 @@ export const ControlScreen: React.FC<ControlScreenProps> = ({ navigation }) => {
         <Text style={styles.sectionTitle}>About</Text>
         <View style={styles.aboutCard}>
           <Text style={styles.appName}>MelodyLingo</Text>
-          <Text style={styles.appVersion}>Version 1.0.0 (MVP)</Text>
+          <Text style={styles.appVersion}>Version 1.2.0</Text>
           <Text style={styles.appDescription}>
             Learn B2+ vocabulary through music
           </Text>
