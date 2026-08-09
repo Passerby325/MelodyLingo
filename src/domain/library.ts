@@ -7,7 +7,33 @@ export interface LibrarySnapshot {
 }
 
 export const isSourceForSong = (source: Source, song: Song): boolean =>
-  source.songId ? source.songId === song.id : source.songTitle === song.title;
+  source.songId === song.id;
+
+export const resolveSourceSongId = (
+  source: Source,
+  songs: Song[]
+): string | undefined => {
+  if (source.songId) return source.songId;
+
+  const titleMatches = songs.filter((song) => song.title === source.songTitle);
+  const candidates = source.artist
+    ? titleMatches.filter((song) => song.artist === source.artist)
+    : titleMatches;
+
+  return candidates.length === 1 ? candidates[0].id : undefined;
+};
+
+export const isSourceForAnySong = (
+  source: Source,
+  selectedSongs: Song[],
+  allSongs: Song[]
+): boolean => {
+  const resolvedSongId = resolveSourceSongId(source, allSongs);
+  return (
+    resolvedSongId !== undefined &&
+    selectedSongs.some((song) => song.id === resolvedSongId)
+  );
+};
 
 export const importSong = (
   snapshot: LibrarySnapshot,
@@ -79,9 +105,13 @@ export const deleteSong = (
   const song = snapshot.songs.find((item) => item.id === songId);
   if (!song) return snapshot;
 
-  const removedSources = snapshot.sources.filter((source) => isSourceForSong(source, song));
+  const removedSources = snapshot.sources.filter(
+    (source) => resolveSourceSongId(source, snapshot.songs) === song.id
+  );
   const removedWordIds = new Set(removedSources.map((source) => source.wordId));
-  const sources = snapshot.sources.filter((source) => !isSourceForSong(source, song));
+  const sources = snapshot.sources.filter(
+    (source) => resolveSourceSongId(source, snapshot.songs) !== song.id
+  );
   const retainedWordIds = new Set(sources.map((source) => source.wordId));
 
   return {

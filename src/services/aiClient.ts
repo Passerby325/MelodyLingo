@@ -1,6 +1,7 @@
 import OpenAI from 'openai';
 import { GoogleGenerativeAI } from '@google/generative-ai';
-import { UserSettings } from '../types';
+import { getAIProviderCapability, resolveAIProvider } from '../domain/aiProvider';
+import { DEFAULT_SETTINGS, UserSettings } from '../types';
 
 const createNvidiaClient = (apiKey: string) => {
   return new OpenAI({
@@ -37,33 +38,29 @@ export const callAI = async (
   options: AIOptions = {}
 ): Promise<AIResponse> => {
   const { temperature = 0.3, maxTokens = 4096, systemPrompt } = options;
-  const { apiProvider, geminiApiKey, nvidiaApiKey, opencodeApiKey, nvidiaModel, geminiModel, opencodeModel } = settings || {};
+  const provider = resolveAIProvider(settings ?? DEFAULT_SETTINGS);
+  const isWebRuntime = typeof window !== 'undefined' && typeof document !== 'undefined';
+  const capability = getAIProviderCapability(provider.id, isWebRuntime ? 'web' : 'native');
+
+  if (!capability.supported) {
+    return { text: '', error: capability.reason };
+  }
+
+  if (!provider.apiKey) {
+    return { text: '', error: `${provider.label} API key is missing` };
+  }
 
   try {
-    if (!apiProvider || apiProvider === 'gemini') {
-      const apiKey = geminiApiKey || '';
-      const modelName = geminiModel || 'gemini-2.5-flash-lite';
-
-      if (!apiKey) {
-        return { text: '', error: 'Gemini API key is missing' };
-      }
-
-      const genAI = createGeminiClient(apiKey);
-      const model = genAI.getGenerativeModel({ model: modelName });
+    if (provider.id === 'gemini') {
+      const genAI = createGeminiClient(provider.apiKey);
+      const model = genAI.getGenerativeModel({ model: provider.model });
 
       const result = await model.generateContent(prompt);
       const response = result.response.text();
 
       return { text: response };
-    } else if (apiProvider === 'nvidia') {
-      const apiKey = nvidiaApiKey || '';
-      const modelName = nvidiaModel || 'moonshotai/kimi-k2.5';
-
-      if (!apiKey) {
-        return { text: '', error: 'NVIDIA API key is missing' };
-      }
-
-      const client = createNvidiaClient(apiKey);
+    } else if (provider.id === 'nvidia') {
+      const client = createNvidiaClient(provider.apiKey);
 
       const messages = systemPrompt
         ? [
@@ -73,7 +70,7 @@ export const callAI = async (
         : [{ role: 'user' as const, content: prompt }];
 
       const completion = await client.chat.completions.create({
-        model: modelName,
+        model: provider.model,
         messages,
         temperature,
         max_tokens: maxTokens,
@@ -81,15 +78,8 @@ export const callAI = async (
 
       const response = completion.choices[0]?.message?.content || '';
       return { text: response };
-    } else if (apiProvider === 'opencode') {
-      const apiKey = opencodeApiKey || '';
-      const modelName = opencodeModel || 'big-pickle';
-
-      if (!apiKey) {
-        return { text: '', error: 'OpenCode API key is missing' };
-      }
-
-      const client = createOpenCodeClient(apiKey);
+    } else if (provider.id === 'opencode') {
+      const client = createOpenCodeClient(provider.apiKey);
 
       const messages = systemPrompt
         ? [
@@ -99,7 +89,7 @@ export const callAI = async (
         : [{ role: 'user' as const, content: prompt }];
 
       const completion = await client.chat.completions.create({
-        model: modelName,
+        model: provider.model,
         messages,
         temperature,
         max_tokens: maxTokens,
@@ -116,3 +106,6 @@ export const callAI = async (
     return { text: '', error: `API请求失败: ${errorMessage}` };
   }
 };
+
+export const testAIConnection = async (settings: UserSettings): Promise<AIResponse> =>
+  callAI('Reply with only OK.', settings, { temperature: 0, maxTokens: 8 });

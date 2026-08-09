@@ -7,10 +7,13 @@ import {
   StyleSheet,
   ScrollView,
   Alert,
+  Platform,
 } from 'react-native';
 import { COLORS } from '../constants';
+import { getAIProviderCapability } from '../domain/aiProvider';
+import { testAIConnection } from '../services/aiClient';
 import { useAppStore } from '../store';
-import { ApiProvider, GEMINI_MODELS, NVIDIA_MODELS, OPENCODE_MODELS } from '../types';
+import { ApiProvider, GEMINI_MODELS, NVIDIA_MODELS, OPENCODE_MODELS, UserSettings } from '../types';
 
 interface ControlScreenProps {
   navigation: any;
@@ -35,69 +38,39 @@ export const ControlScreen: React.FC<ControlScreenProps> = ({ navigation }) => {
     setTempGeminiKey(settings.geminiApiKey);
     setTempNvidiaKey(settings.nvidiaApiKey);
     setTempOpenCodeKey(settings.opencodeApiKey);
-    setSelectedProvider(settings.apiProvider);
+    const capability = getAIProviderCapability(settings.apiProvider, Platform.OS);
+    setSelectedProvider(capability.supported ? settings.apiProvider : 'gemini');
     setSelectedGeminiModel(settings.geminiModel);
     setSelectedNvidiaModel(settings.nvidiaModel);
     setSelectedOpenCodeModel(settings.opencodeModel);
     setSelectedStyle(settings.aiStyle);
   }, [settings]);
 
+  const draftSettings: UserSettings = {
+    ...settings,
+    apiProvider: selectedProvider,
+    geminiApiKey: tempGeminiKey,
+    nvidiaApiKey: tempNvidiaKey,
+    opencodeApiKey: tempOpenCodeKey,
+    geminiModel: selectedGeminiModel,
+    nvidiaModel: selectedNvidiaModel,
+    opencodeModel: selectedOpenCodeModel,
+    aiStyle: selectedStyle,
+  };
+
   const checkQuota = async () => {
     setQuotaStatus('checking');
     setQuotaError('');
     
     try {
-      if (selectedProvider === 'gemini') {
-        const { GoogleGenerativeAI } = await import('@google/generative-ai');
-        const genAI = new GoogleGenerativeAI(tempGeminiKey);
-        const model = genAI.getGenerativeModel({ model: selectedGeminiModel });
-        
-        const result = await model.generateContent('test');
-        if (result.response) {
-          setQuotaStatus('ok');
-        } else {
-          setQuotaStatus('error');
-          setQuotaError('No response from API');
-        }
-      } else if (selectedProvider === 'nvidia') {
-        const { default: OpenAI } = await import('openai');
-        const client = new OpenAI({
-          baseURL: 'https://integrate.api.nvidia.com/v1',
-          apiKey: tempNvidiaKey,
-        });
-        
-        const completion = await client.chat.completions.create({
-          model: selectedNvidiaModel,
-          messages: [{ role: 'user', content: 'test' }],
-          max_tokens: 1,
-        });
-        
-        if (completion.choices[0]) {
-          setQuotaStatus('ok');
-        } else {
-          setQuotaStatus('error');
-          setQuotaError('No response from API');
-        }
-      } else if (selectedProvider === 'opencode') {
-        const { default: OpenAI } = await import('openai');
-        const client = new OpenAI({
-          baseURL: 'https://opencode.ai/zen/v1',
-          apiKey: tempOpenCodeKey,
-        });
-        
-        const completion = await client.chat.completions.create({
-          model: selectedOpenCodeModel,
-          messages: [{ role: 'user', content: 'test' }],
-          max_tokens: 1,
-        });
-        
-        if (completion.choices[0]) {
-          setQuotaStatus('ok');
-        } else {
-          setQuotaStatus('error');
-          setQuotaError('No response from API');
-        }
+      const result = await testAIConnection(draftSettings);
+      if (result.error) {
+        setQuotaStatus('error');
+        setQuotaError(result.error);
+        return;
       }
+
+      setQuotaStatus('ok');
     } catch (error: any) {
       setQuotaStatus('error');
       if (error.message?.includes('quota') || error.message?.includes('rate limit')) {
@@ -115,8 +88,13 @@ export const ControlScreen: React.FC<ControlScreenProps> = ({ navigation }) => {
       Alert.alert('Error', 'Please enter a word');
       return;
     }
-    await addToBlacklist(newBlacklistWord.trim());
-    setNewBlacklistWord('');
+    try {
+      await addToBlacklist(newBlacklistWord.trim());
+      setNewBlacklistWord('');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      Alert.alert('Could not update blacklist', message);
+    }
   };
 
   const handleRemoveBlacklist = async (id: string) => {
@@ -125,23 +103,30 @@ export const ControlScreen: React.FC<ControlScreenProps> = ({ navigation }) => {
       'Are you sure?',
       [
         { text: 'Cancel', style: 'cancel' },
-        { text: 'Remove', style: 'destructive', onPress: () => removeFromBlacklist(id) },
+        {
+          text: 'Remove',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await removeFromBlacklist(id);
+            } catch (error) {
+              const message = error instanceof Error ? error.message : String(error);
+              Alert.alert('Could not update blacklist', message);
+            }
+          },
+        },
       ]
     );
   };
 
   const handleSaveSettings = async () => {
-    await updateSettings({
-      apiProvider: selectedProvider,
-      geminiApiKey: tempGeminiKey,
-      nvidiaApiKey: tempNvidiaKey,
-      opencodeApiKey: tempOpenCodeKey,
-      geminiModel: selectedGeminiModel,
-      nvidiaModel: selectedNvidiaModel,
-      opencodeModel: selectedOpenCodeModel,
-      aiStyle: selectedStyle,
-    });
-    Alert.alert('Success', 'Settings saved!');
+    try {
+      await updateSettings(draftSettings);
+      Alert.alert('Success', 'Settings saved!');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      Alert.alert('Could not save settings', message);
+    }
   };
 
   const masteredCount = words.filter((w) => w.isMastered).length;
@@ -199,25 +184,38 @@ export const ControlScreen: React.FC<ControlScreenProps> = ({ navigation }) => {
             </Text>
           </TouchableOpacity>
           <TouchableOpacity
-            style={[styles.providerButton, selectedProvider === 'nvidia' && styles.providerButtonActive]}
+            style={[
+              styles.providerButton,
+              selectedProvider === 'nvidia' && styles.providerButtonActive,
+              Platform.OS === 'web' && styles.providerButtonDisabled,
+            ]}
             onPress={() => setSelectedProvider('nvidia')}
+            disabled={Platform.OS === 'web'}
           >
             <Text style={[styles.providerText, selectedProvider === 'nvidia' && styles.providerTextActive]}>
-              NVIDIA
+              NVIDIA{Platform.OS === 'web' ? ' · Native' : ''}
             </Text>
           </TouchableOpacity>
           <TouchableOpacity
-            style={[styles.providerButton, selectedProvider === 'opencode' && styles.providerButtonActive]}
+            style={[
+              styles.providerButton,
+              selectedProvider === 'opencode' && styles.providerButtonActive,
+              Platform.OS === 'web' && styles.providerButtonDisabled,
+            ]}
             onPress={() => setSelectedProvider('opencode')}
+            disabled={Platform.OS === 'web'}
           >
             <Text style={[styles.providerText, selectedProvider === 'opencode' && styles.providerTextActive]}>
-              OpenCode
+              OpenCode{Platform.OS === 'web' ? ' · Native' : ''}
             </Text>
           </TouchableOpacity>
         </View>
         <Text style={styles.currentInfo}>
           Current: {selectedProvider === 'gemini' ? selectedGeminiModel : selectedProvider === 'nvidia' ? selectedNvidiaModel : selectedOpenCodeModel}
         </Text>
+        {Platform.OS === 'web' ? (
+          <Text style={styles.webProviderHint}>Web preview currently supports Gemini only.</Text>
+        ) : null}
       </View>
 
       <View style={styles.section}>
@@ -402,8 +400,13 @@ export const ControlScreen: React.FC<ControlScreenProps> = ({ navigation }) => {
                   text: 'Delete All', 
                   style: 'destructive', 
                   onPress: async () => {
-                    await clearAllData();
-                    Alert.alert('Success', 'All data has been cleared');
+                    try {
+                      await clearAllData();
+                      Alert.alert('Success', 'All data has been cleared');
+                    } catch (error) {
+                      const message = error instanceof Error ? error.message : String(error);
+                      Alert.alert('Could not clear data', message);
+                    }
                   }
                 },
               ]
@@ -502,6 +505,9 @@ const styles = StyleSheet.create({
     borderColor: COLORS.primary,
     backgroundColor: COLORS.primary + '20',
   },
+  providerButtonDisabled: {
+    opacity: 0.45,
+  },
   providerText: {
     color: COLORS.textSecondary,
     fontSize: 16,
@@ -512,6 +518,12 @@ const styles = StyleSheet.create({
   },
   currentInfo: {
     fontSize: 14,
+    color: COLORS.textMuted,
+    textAlign: 'center',
+  },
+  webProviderHint: {
+    marginTop: 8,
+    fontSize: 12,
     color: COLORS.textMuted,
     textAlign: 'center',
   },

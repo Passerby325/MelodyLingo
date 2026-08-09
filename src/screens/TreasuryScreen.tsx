@@ -14,8 +14,16 @@ import {
   ListRenderItem,
 } from 'react-native';
 import { COLORS } from '../constants';
+import {
+  advancePracticeProgress,
+  createPracticeProgress,
+  evaluateExactWordAnswer,
+  getPracticeAvailability,
+  PracticeMode,
+  recordPracticeOutcome,
+} from '../domain/practice';
 import { useAppStore } from '../store';
-import { Source, Word } from '../types';
+import { Source, Word, WrongAnswer } from '../types';
 import {
   AnswerEvaluation,
   PracticeSentence,
@@ -35,7 +43,17 @@ interface TreasuryScreenProps {
 }
 
 export const TreasuryScreen: React.FC<TreasuryScreenProps> = ({ navigation }) => {
-  const { words, sources, deleteWords, getSourcesForWord, updateWord, settings, addWrongAnswer } = useAppStore();
+  const {
+    words,
+    sources,
+    deleteWords,
+    getSourcesForWord,
+    updateWord,
+    settings,
+    addWrongAnswer,
+    removeWrongAnswer,
+    recordPracticeResult,
+  } = useAppStore();
   const flatListRef = useRef<FlatList<Word>>(null);
   const [selectedWord, setSelectedWord] = useState<Word | null>(null);
   const [modalVisible, setModalVisible] = useState(false);
@@ -44,15 +62,35 @@ export const TreasuryScreen: React.FC<TreasuryScreenProps> = ({ navigation }) =>
   const [sortMode, setSortMode] = useState<SortMode>('order');
   const [filterMode, setFilterMode] = useState<FilterMode>('all');
   const [treasuryStep, setTreasuryStep] = useState<TreasuryStep>('list');
-  const [practiceMode, setPracticeMode] = useState<'4choice' | 'fill' | 'translate'>('fill');
+  const [practiceMode, setPracticeMode] = useState<PracticeMode>('fill');
   const [practiceWords, setPracticeWords] = useState<Word[]>([]);
-  const [practiceIndex, setPracticeIndex] = useState(0);
+  const [practiceProgress, setPracticeProgress] = useState(() => createPracticeProgress(0));
+  const practiceIndex = practiceProgress.currentIndex;
   const [practiceSentence, setPracticeSentence] = useState<PracticeSentence | null>(null);
   const [translateQuestion, setTranslateQuestion] = useState<TranslateQuestion | null>(null);
   const [userAnswer, setUserAnswer] = useState('');
   const [isEvaluating, setIsEvaluating] = useState(false);
   const [practiceResult, setPracticeResult] = useState<AnswerEvaluation | null>(null);
-  const [practiceScore, setPracticeScore] = useState(0);
+  const practiceScore = practiceProgress.correctAnswers;
+
+  const persistGradedAttempt = async (
+    wordId: string,
+    isCorrect: boolean,
+    wrongAnswer?: WrongAnswer
+  ) => {
+    if (!wrongAnswer) {
+      await recordPracticeResult(wordId, isCorrect);
+      return;
+    }
+
+    await addWrongAnswer(wrongAnswer);
+    try {
+      await recordPracticeResult(wordId, isCorrect);
+    } catch (error) {
+      await removeWrongAnswer(wrongAnswer.id);
+      throw error;
+    }
+  };
 
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
   
@@ -98,7 +136,7 @@ export const TreasuryScreen: React.FC<TreasuryScreenProps> = ({ navigation }) =>
     return sorted;
   }, [words, sources, sortMode, filterMode]);
 
-  const startPractice = (mode: '4choice' | 'fill' | 'translate') => {
+  const startPractice = (mode: PracticeMode) => {
     let availableWords = [...words];
     
     if (filterMode === 'mastered') {
@@ -107,15 +145,18 @@ export const TreasuryScreen: React.FC<TreasuryScreenProps> = ({ navigation }) =>
       availableWords = availableWords.filter(w => !w.isMastered);
     }
     
-    if (availableWords.length < 4) {
-      Alert.alert('Not enough words', 'Need at least 4 words to practice');
+    const availability = getPracticeAvailability(mode, availableWords.length);
+    if (!availability.canStart) {
+      Alert.alert(
+        'Not enough words',
+        `Need at least ${availability.minimumWords} ${availability.minimumWords === 1 ? 'word' : 'words'} for this mode`
+      );
       return;
     }
     setPracticeMode(mode);
     const shuffled = [...availableWords].sort(() => Math.random() - 0.5);
     setPracticeWords(shuffled);
-    setPracticeIndex(0);
-    setPracticeScore(0);
+    setPracticeProgress(createPracticeProgress(shuffled.length));
     setPracticeResult(null);
     setTreasuryStep('practice');
     
@@ -128,26 +169,43 @@ export const TreasuryScreen: React.FC<TreasuryScreenProps> = ({ navigation }) =>
 
   const loadTranslateQuestion = async (word: Word) => {
     setTranslateQuestion(null);
+    setPracticeSentence(null);
     setUserAnswer('');
     setPracticeResult(null);
     
     const result = await generateTranslateQuestion(word.word, word.meaning, settings);
+    if (result.error) {
+      Alert.alert('Practice unavailable', result.error);
+      setTreasuryStep('list');
+      return;
+    }
     setTranslateQuestion(result);
   };
 
   const loadPracticeSentence = async (word: Word, allWords: Word[]) => {
     setPracticeSentence(null);
+    setTranslateQuestion(null);
     setUserAnswer('');
     setPracticeResult(null);
     
     const otherWords = allWords.filter(w => w.id !== word.id).map(w => w.word);
     const result = await generatePracticeSentence(word.word, word.meaning, otherWords, settings);
+    if (result.error) {
+      Alert.alert('Practice unavailable', result.error);
+      setTreasuryStep('list');
+      return;
+    }
     setPracticeSentence(result);
   };
 
   const submitPracticeAnswer = async () => {
     const activePracticeSentence = practiceSentence;
-    if ((!activePracticeSentence && practiceMode !== 'translate') || !userAnswer.trim()) return;
+    if (
+      isEvaluating ||
+      practiceProgress.isAnswered ||
+      (!activePracticeSentence && practiceMode !== 'translate') ||
+      !userAnswer.trim()
+    ) return;
     
     const currentWord = practiceWords[practiceIndex];
     setIsEvaluating(true);
@@ -161,11 +219,15 @@ export const TreasuryScreen: React.FC<TreasuryScreenProps> = ({ navigation }) =>
           translateQuestion.sentenceZh,
           settings
         );
-        setPracticeResult(result);
-        if (result.isCorrect || result.score >= 70) {
-          setPracticeScore(practiceScore + 1);
-        } else {
-          addWrongAnswer({
+        if (result.error) {
+          Alert.alert('Practice unavailable', result.error);
+          return;
+        }
+        const isCorrect = result.isCorrect || result.score >= 70;
+        await persistGradedAttempt(
+          currentWord.id,
+          isCorrect,
+          isCorrect ? undefined : {
             id: Date.now().toString() + Math.random(),
             wordId: currentWord.id,
             word: currentWord.word,
@@ -179,22 +241,30 @@ export const TreasuryScreen: React.FC<TreasuryScreenProps> = ({ navigation }) =>
             songTitle: '',
             createdAt: Date.now(),
             errorType: 'translate',
-          });
-        }
-      } else if (practiceMode === 'fill') {
-        result = await evaluateAnswer(
-          userAnswer.trim(),
-          currentWord.word,
-          activePracticeSentence!.sentence,
-          activePracticeSentence!.sentenceZh,
-          currentWord.meaning,
-          settings
+          }
         );
         setPracticeResult(result);
-        if (result.isCorrect || result.score >= 70) {
-          setPracticeScore(practiceScore + 1);
-        } else {
-          addWrongAnswer({
+        setPracticeProgress((progress) =>
+          recordPracticeOutcome(progress, isCorrect ? 'correct' : 'wrong')
+        );
+      } else if (practiceMode === 'fill') {
+        result = evaluateExactWordAnswer(userAnswer, currentWord.word) ?? await evaluateAnswer(
+            userAnswer.trim(),
+            currentWord.word,
+            activePracticeSentence!.sentence,
+            activePracticeSentence!.sentenceZh,
+            currentWord.meaning,
+            settings
+          );
+        if (result.error) {
+          Alert.alert('Practice unavailable', result.error);
+          return;
+        }
+        const isCorrect = result.isCorrect || result.score >= 70;
+        await persistGradedAttempt(
+          currentWord.id,
+          isCorrect,
+          isCorrect ? undefined : {
             id: Date.now().toString() + Math.random(),
             wordId: currentWord.id,
             word: currentWord.word,
@@ -208,53 +278,74 @@ export const TreasuryScreen: React.FC<TreasuryScreenProps> = ({ navigation }) =>
             songTitle: '',
             createdAt: Date.now(),
             errorType: 'fill',
-          });
-        }
-      } else {
-        const isCorrect = userAnswer.trim().toLowerCase() === currentWord.word.toLowerCase();
-        result = {
-          isCorrect,
-          score: isCorrect ? 100 : 0,
-          feedback: isCorrect ? 'Correct!' : `The answer is "${currentWord.word}"`
-        };
+          }
+        );
         setPracticeResult(result);
-        if (isCorrect) {
-          setPracticeScore(practiceScore + 1);
-        } else {
-          addWrongAnswer({
-            id: Date.now().toString() + Math.random(),
-            wordId: currentWord.id,
-            word: currentWord.word,
-            meaning: currentWord.meaning,
-            userAnswer: userAnswer.trim(),
-            correctAnswer: currentWord.word,
-            sentence: practiceSentence?.sentence || '',
-            sentenceEn: practiceSentence?.sentenceZh || '',
-            score: 0,
-            feedback: 'Wrong answer',
-            songTitle: '',
-            createdAt: Date.now(),
-            errorType: '4choice',
-          });
-        }
+        setPracticeProgress((progress) =>
+          recordPracticeOutcome(progress, isCorrect ? 'correct' : 'wrong')
+        );
       }
     } catch (error) {
-      const isCorrect = userAnswer.trim().toLowerCase() === currentWord.word.toLowerCase();
-      setPracticeResult({
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      Alert.alert('Practice unavailable', errorMessage);
+      setPracticeProgress((progress) => recordPracticeOutcome(progress, 'system_error'));
+    } finally {
+      setIsEvaluating(false);
+    }
+  };
+
+  const handlePracticeOption = async (option: string) => {
+    if (isEvaluating || practiceProgress.isAnswered) return;
+
+    const currentWord = practiceWords[practiceIndex];
+    const isCorrect = option.toLowerCase() === currentWord.word.toLowerCase();
+    const result: AnswerEvaluation = {
+      isCorrect,
+      score: isCorrect ? 100 : 0,
+      feedback: isCorrect ? 'Correct!' : `The answer is "${currentWord.word}"`,
+    };
+
+    setIsEvaluating(true);
+    try {
+      await persistGradedAttempt(
+        currentWord.id,
         isCorrect,
-        score: isCorrect ? 100 : 0,
-        feedback: isCorrect ? 'Correct!' : 'Wrong'
-      });
-      if (isCorrect) setPracticeScore(practiceScore + 1);
+        isCorrect ? undefined : {
+          id: Date.now().toString() + Math.random(),
+          wordId: currentWord.id,
+          word: currentWord.word,
+          meaning: currentWord.meaning,
+          userAnswer: option,
+          correctAnswer: currentWord.word,
+          sentence: practiceSentence?.sentence || '',
+          sentenceEn: practiceSentence?.sentenceZh || '',
+          score: 0,
+          feedback: 'Wrong answer selected',
+          songTitle: '',
+          createdAt: Date.now(),
+          errorType: '4choice',
+        }
+      );
+
+      setUserAnswer(option);
+      setPracticeResult(result);
+      setPracticeProgress((progress) =>
+        recordPracticeOutcome(progress, isCorrect ? 'correct' : 'wrong')
+      );
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      Alert.alert('Practice unavailable', errorMessage);
+      setPracticeProgress((progress) => recordPracticeOutcome(progress, 'system_error'));
     } finally {
       setIsEvaluating(false);
     }
   };
 
   const nextPractice = () => {
-    if (practiceIndex < practiceWords.length - 1) {
-      const nextIdx = practiceIndex + 1;
-      setPracticeIndex(nextIdx);
+    const next = advancePracticeProgress(practiceProgress);
+    if (!next.completed) {
+      const nextIdx = next.progress.currentIndex;
+      setPracticeProgress(next.progress);
       if (practiceMode === 'translate') {
         loadTranslateQuestion(practiceWords[nextIdx]);
       } else {
@@ -263,7 +354,7 @@ export const TreasuryScreen: React.FC<TreasuryScreenProps> = ({ navigation }) =>
     } else {
       Alert.alert(
         'Practice Complete!',
-        `You got ${practiceScore + (practiceResult && (practiceResult.isCorrect || practiceResult.score >= 70) ? 1 : 0)}/${practiceWords.length} correct!`,
+        `You got ${practiceProgress.correctAnswers}/${practiceWords.length} correct!`,
         [{ text: 'OK', onPress: () => setTreasuryStep('list') }]
       );
     }
@@ -281,9 +372,14 @@ export const TreasuryScreen: React.FC<TreasuryScreenProps> = ({ navigation }) =>
           text: 'Delete',
           style: 'destructive',
           onPress: async () => {
-            await deleteWords(selectedWords);
-            setSelectedWords([]);
-            setBatchMode(false);
+            try {
+              await deleteWords(selectedWords);
+              setSelectedWords([]);
+              setBatchMode(false);
+            } catch (error) {
+              const message = error instanceof Error ? error.message : String(error);
+              Alert.alert('Could not delete words', message);
+            }
           },
         },
       ]
@@ -306,38 +402,17 @@ export const TreasuryScreen: React.FC<TreasuryScreenProps> = ({ navigation }) =>
     }
   };
 
-  const toggleMastered = () => {
-    if (selectedWord) {
-      updateWord(selectedWord.id, { isMastered: !selectedWord.isMastered });
-      setSelectedWord({ ...selectedWord, isMastered: !selectedWord.isMastered });
-    }
-  };
-
-  const toggleMasteredForWord = (wordId: string) => {
-    const word = words.find(w => w.id === wordId);
-    if (word) {
-      updateWord(wordId, { isMastered: !word.isMastered });
-    }
-  };
-
-  const handleDeleteWord = () => {
+  const toggleMastered = async () => {
     if (!selectedWord) return;
 
-    Alert.alert(
-      'Delete Word',
-      `Are you sure you want to delete "${selectedWord.word}"?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            await deleteWords([selectedWord.id]);
-            setModalVisible(false);
-          },
-        },
-      ]
-    );
+    const isMastered = !selectedWord.isMastered;
+    try {
+      await updateWord(selectedWord.id, { isMastered });
+      setSelectedWord({ ...selectedWord, isMastered });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      Alert.alert('Could not update word', message);
+    }
   };
 
   const renderWordItem = ({ item }: { item: Word }) => (
@@ -404,15 +479,17 @@ export const TreasuryScreen: React.FC<TreasuryScreenProps> = ({ navigation }) =>
           <View style={styles.practiceCard}>
             <Text style={styles.practiceMeaning}>{currentWord.meaning}</Text>
             
-            <View style={styles.sentenceContainer}>
-              <Text style={styles.sentenceLabel}>Fill in the blank:</Text>
-              <Text style={styles.sentenceText}>
-                "{practiceSentence?.sentence.replace(new RegExp(currentWord.word, 'gi'), '____') || 'Loading...'}"
-              </Text>
-              <Text style={styles.sentenceZhText}>
-                {practiceSentence?.sentenceZh || ''}
-              </Text>
-            </View>
+            {practiceMode !== 'translate' && (
+              <View style={styles.sentenceContainer}>
+                <Text style={styles.sentenceLabel}>Fill in the blank:</Text>
+                <Text style={styles.sentenceText}>
+                  "{practiceSentence?.sentence.replace(new RegExp(currentWord.word, 'gi'), '____') || 'Loading...'}"
+                </Text>
+                <Text style={styles.sentenceZhText}>
+                  {practiceSentence?.sentenceZh || ''}
+                </Text>
+              </View>
+            )}
 
             {practiceMode === '4choice' && practiceSentence && (
               <View style={styles.optionsContainer}>
@@ -425,21 +502,9 @@ export const TreasuryScreen: React.FC<TreasuryScreenProps> = ({ navigation }) =>
                       practiceResult && !practiceResult.isCorrect && option === userAnswer && styles.optionWrong,
                     ]}
                     onPress={() => {
-                      if (!practiceResult) {
-                        setUserAnswer(option);
-                        setPracticeWords([...practiceWords]);
-                        const isCorrect = option.toLowerCase() === currentWord.word.toLowerCase();
-                        setPracticeResult({
-                          isCorrect,
-                          score: isCorrect ? 100 : 0,
-                          feedback: isCorrect ? 'Correct!' : `The answer is "${currentWord.word}"`
-                        });
-                        if (isCorrect) {
-                          setPracticeScore(practiceScore + 1);
-                        }
-                      }
+                      if (!practiceResult) void handlePracticeOption(option);
                     }}
-                    disabled={!!practiceResult}
+                    disabled={!!practiceResult || isEvaluating}
                   >
                     <Text style={styles.optionText}>{option}</Text>
                   </TouchableOpacity>
@@ -654,6 +719,30 @@ export const TreasuryScreen: React.FC<TreasuryScreenProps> = ({ navigation }) =>
                 <View style={styles.modalBody}>
                   <ScrollView showsVerticalScrollIndicator={true}>
                     <Text style={styles.modalMeaning}>{selectedWord.meaning}</Text>
+
+                    <View style={styles.learningProgressCard}>
+                      <View style={styles.learningProgressStat}>
+                        <Text style={styles.learningProgressValue}>
+                          {selectedWord.progress?.totalAttempts ?? 0}
+                        </Text>
+                        <Text style={styles.learningProgressLabel}>Attempts</Text>
+                      </View>
+                      <View style={styles.learningProgressStat}>
+                        <Text style={styles.learningProgressValue}>
+                          {selectedWord.progress?.correctAttempts ?? 0}
+                        </Text>
+                        <Text style={styles.learningProgressLabel}>Correct</Text>
+                      </View>
+                      <View style={styles.learningProgressStat}>
+                        <Text style={styles.learningProgressValue}>
+                          {selectedWord.progress?.correctStreak ?? 0}
+                        </Text>
+                        <Text style={styles.learningProgressLabel}>Streak</Text>
+                      </View>
+                    </View>
+                    <Text style={styles.learningProgressHint}>
+                      Three correct answers in a row marks this word as mastered.
+                    </Text>
                     
                     <View style={styles.exampleSection}>
                       <Text style={styles.sectionLabel}>Example:</Text>
@@ -685,7 +774,7 @@ export const TreasuryScreen: React.FC<TreasuryScreenProps> = ({ navigation }) =>
                       styles.masteredButton,
                       selectedWord.isMastered && styles.masteredButtonActive,
                     ]}
-                    onPress={() => toggleMasteredForWord(selectedWord.id)}
+                    onPress={toggleMastered}
                     activeOpacity={0.7}
                   >
                     <Text style={[
@@ -974,6 +1063,34 @@ const styles = StyleSheet.create({
     fontSize: 20,
     color: COLORS.primary,
     marginBottom: 20,
+  },
+  learningProgressCard: {
+    flexDirection: 'row',
+    marginBottom: 8,
+    padding: 12,
+    borderRadius: 12,
+    backgroundColor: COLORS.background,
+  },
+  learningProgressStat: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  learningProgressValue: {
+    color: COLORS.text,
+    fontSize: 18,
+    fontWeight: '700',
+  },
+  learningProgressLabel: {
+    marginTop: 2,
+    color: COLORS.textMuted,
+    fontSize: 11,
+  },
+  learningProgressHint: {
+    marginBottom: 20,
+    color: COLORS.textMuted,
+    fontSize: 12,
+    lineHeight: 18,
+    textAlign: 'center',
   },
   exampleSection: {
     marginBottom: 20,

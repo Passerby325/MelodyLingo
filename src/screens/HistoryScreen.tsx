@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import { COLORS } from '../constants';
 import { useAppStore } from '../store';
-import { isSourceForSong } from '../domain/library';
+import { isSourceForAnySong } from '../domain/library';
 import { Song } from '../types';
 
 interface HistoryScreenProps {
@@ -27,7 +27,9 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({ navigation }) => {
   const getWordCountForSong = (songId: string) => {
     const song = songs.find((s) => s.id === songId);
     if (!song) return 0;
-    const songSources = sources.filter((source) => isSourceForSong(source, song));
+    const songSources = sources.filter((source) =>
+      isSourceForAnySong(source, [song], songs)
+    );
     const uniqueWords = new Set(songSources.map((s) => s.wordId));
     return uniqueWords.size;
   };
@@ -52,10 +54,15 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({ navigation }) => {
           text: 'Delete',
           style: 'destructive',
           onPress: async () => {
-            await deleteSong(song.id);
-            if (selectedSong?.id === song.id) {
-              setModalVisible(false);
-              setSelectedSong(null);
+            try {
+              await deleteSong(song.id);
+              if (selectedSong?.id === song.id) {
+                setModalVisible(false);
+                setSelectedSong(null);
+              }
+            } catch (error) {
+              const message = error instanceof Error ? error.message : String(error);
+              Alert.alert('Could not delete song', message);
             }
           },
         },
@@ -154,9 +161,16 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({ navigation }) => {
                   <Text style={styles.sectionLabel}>Lyrics:</Text>
                   <Text style={styles.lyricsText}>{selectedSong.lyrics}</Text>
 
+                  {selectedSong.translatedLyrics ? (
+                    <>
+                      <Text style={[styles.sectionLabel, styles.sectionMargin]}>English translation:</Text>
+                      <Text style={styles.lyricsText}>{selectedSong.translatedLyrics}</Text>
+                    </>
+                  ) : null}
+
                   <Text style={[styles.sectionLabel, styles.sectionMargin]}>Words ({getWordCountForSong(selectedSong.id)}):</Text>
                   {sources
-                    .filter((source) => isSourceForSong(source, selectedSong))
+                    .filter((source) => isSourceForAnySong(source, [selectedSong], songs))
                     .reduce((unique: any[], source, index, arr) => {
                       if (!unique.find((u) => u.wordId === source.wordId)) {
                         const word = words.find((w) => w.id === source.wordId);

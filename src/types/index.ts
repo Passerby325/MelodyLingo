@@ -6,7 +6,15 @@ export interface Word {
   exampleZh: string;
   level: string;
   isMastered: boolean;
+  progress?: LearningProgress;
   createdAt: number;
+}
+
+export interface LearningProgress {
+  totalAttempts: number;
+  correctAttempts: number;
+  correctStreak: number;
+  lastPracticedAt: number;
 }
 
 export interface Source {
@@ -27,6 +35,7 @@ export interface Song {
   artist: string;
   language: 'en' | 'zh';
   lyrics: string;
+  translatedLyrics?: string;
   status: 'pending' | 'processing' | 'completed';
   createdAt: number;
 }

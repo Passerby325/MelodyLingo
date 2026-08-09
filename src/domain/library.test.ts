@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { deleteSong, deleteWords, importSong, LibrarySnapshot } from './library';
+import {
+  deleteSong,
+  deleteWords,
+  importSong,
+  isSourceForAnySong,
+  LibrarySnapshot,
+} from './library';
 import { ExtractedVocabulary, Song, Source, Word } from '../types';
 
 const song = (id: string, title = 'Same title'): Song => ({
@@ -46,6 +52,22 @@ describe('library domain', () => {
     expect(imported.sources).toHaveLength(1);
   });
 
+  it('adds an explicit source when a same-title legacy source is ambiguous', () => {
+    const first = song('first');
+    const second = song('second');
+    const existing = importSong(emptyLibrary(), first, [vocabulary('resonate')]);
+    const legacySource: Source = { ...existing.sources[0], songId: undefined };
+
+    const imported = importSong(
+      { ...existing, sources: [legacySource] },
+      second,
+      [vocabulary('resonate')]
+    );
+
+    expect(imported.sources).toHaveLength(2);
+    expect(imported.sources[1]).toMatchObject({ songId: 'second', wordId: existing.words[0].id });
+  });
+
   it('deletes only the requested song when titles are identical', () => {
     const sharedWord: Word = {
       id: 'shared',
@@ -86,6 +108,63 @@ describe('library domain', () => {
     expect(result.songs.map((item) => item.id)).toEqual(['second']);
     expect(result.sources.map((item) => item.songId)).toEqual(['second', 'second']);
     expect(result.words.map((item) => item.id).sort()).toEqual(['second-only', 'shared']);
+  });
+
+  it('keeps an ambiguous legacy source when deleting either same-title song', () => {
+    const legacyWord: Word = {
+      id: 'legacy-word',
+      word: 'resonate',
+      meaning: '共鸣',
+      example: '',
+      exampleZh: '',
+      level: 'B2',
+      isMastered: false,
+      createdAt: 1,
+    };
+    const legacySource: Source = {
+      id: 'legacy-source',
+      wordId: legacyWord.id,
+      songTitle: 'Same title',
+      artist: '',
+      lyricSentence: 'A legacy lyric line',
+      lyricSentenceEn: 'A legacy lyric line',
+      lyricTranslated: '共鸣',
+      replaceWord: '共鸣',
+    };
+    const snapshot: LibrarySnapshot = {
+      songs: [song('first'), song('second')],
+      words: [legacyWord],
+      sources: [legacySource],
+    };
+
+    const withoutFirst = deleteSong(snapshot, 'first');
+    const withoutSecond = deleteSong(snapshot, 'second');
+
+    expect(withoutFirst.songs.map((item) => item.id)).toEqual(['second']);
+    expect(withoutSecond.songs.map((item) => item.id)).toEqual(['first']);
+    expect(withoutFirst.sources).toEqual([legacySource]);
+    expect(withoutSecond.sources).toEqual([legacySource]);
+    expect(withoutFirst.words).toEqual([legacyWord]);
+    expect(withoutSecond.words).toEqual([legacyWord]);
+  });
+
+  it('matches a mixed-song selection by explicit song id instead of shared title', () => {
+    const first = song('first');
+    const second = song('second');
+    const explicitSource: Source = {
+      id: 'second-source',
+      songId: second.id,
+      wordId: 'shared',
+      songTitle: first.title,
+      artist: '',
+      lyricSentence: '',
+      lyricSentenceEn: '',
+      lyricTranslated: '',
+      replaceWord: '',
+    };
+
+    expect(isSourceForAnySong(explicitSource, [first], [first, second])).toBe(false);
+    expect(isSourceForAnySong(explicitSource, [second], [first, second])).toBe(true);
   });
 
   it('deletes selected words and all linked sources', () => {

@@ -1,4 +1,5 @@
-import { UserSettings, AIStyle } from '../types';
+import { UserSettings, AIStyle, ExtractedVocabulary } from '../types';
+import { partitionVocabularyByTranslation } from '../domain/importPipeline';
 import { callAI } from './aiClient';
 
 const STYLE_PROMPTS: Record<AIStyle, string> = {
@@ -8,14 +9,18 @@ const STYLE_PROMPTS: Record<AIStyle, string> = {
   academic: 'Translate the Chinese lyrics into English in an ACADEMIC style - clear and precise, but not overly formal. Use B1-C1 level vocabulary. PRIORITY: Accuracy first, then simplicity. Avoid overly complex academic terminology.',
 };
 
-const getSystemPrompt = (aiStyle: AIStyle): string => {
+const getSystemPrompt = (aiStyle: AIStyle, useApprovedTranslation = false): string => {
   const stylePrompt = STYLE_PROMPTS[aiStyle];
+  const task = useApprovedTranslation
+    ? `Analyze the supplied original lyrics and approved English translation.
+Do not translate or rewrite the approved English translation. Extract vocabulary only from that exact text.`
+    : `Analyze the provided lyrics (in Chinese) and do the following:
+1. First, translate the Chinese lyrics into accurate English (${stylePrompt}. Ensure GRAMMAR is CORRECT)
+2. Then extract B2+ level English vocabulary that ACTUALLY EXIST in the translated English lyrics`;
   
   return `You are a B2+ English vocabulary extractor for language learners. 
 
-Analyze the provided lyrics (in Chinese) and do the following:
-1. First, translate the Chinese lyrics into accurate English (${stylePrompt}. Ensure GRAMMAR is CORRECT)
-2. Then extract B2+ level English vocabulary that ACTUALLY EXIST in the translated English lyrics
+${task}
 
 RULES:
 1. ONLY extract words that EXACTLY appear in the English translation - do NOT use synonyms or related words
@@ -61,7 +66,7 @@ export const extractVocabulary = async (
   songTitle: string,
   blacklist: string[] = [],
   settings?: UserSettings
-): Promise<{ words: Array<{ word: string; meaning: string; level: string; example: string; exampleZh: string; sentence: string; sentenceEn: string; replaceWord: string }>; error?: string }> => {
+): Promise<{ words: ExtractedVocabulary[]; error?: string }> => {
   try {
     const aiStyle = settings?.aiStyle || 'lyric';
     const systemPrompt = getSystemPrompt(aiStyle);
@@ -78,18 +83,69 @@ ${blacklistText}`;
 
     const { text, error } = await callAI(prompt, settings, { temperature: 1, maxTokens: 16384 });
 
-    if (error || !text) {
+    if (error) {
       return { words: [], error };
     }
 
-    const jsonMatch = text.match(/\[[\s\S]*\]/);
-    if (!jsonMatch) {
-      console.log('Raw response:', text);
-      return { words: [] };
+    if (!text) {
+      return { words: [], error: INVALID_AI_RESPONSE_ERROR };
     }
 
-    const words = JSON.parse(jsonMatch[0]);
-    return { words: Array.isArray(words) ? words : [] };
+    const words = parseVocabularyResponse(text);
+    if (!words) {
+      return { words: [], error: INVALID_AI_RESPONSE_ERROR };
+    }
+
+    return { words };
+  } catch (error: any) {
+    console.error('AI API error:', error);
+    const errorMessage = error?.message || error?.toString() || 'Unknown error';
+    return { words: [], error: `API请求失败: ${errorMessage}` };
+  }
+};
+
+export const extractVocabularyFromTranslation = async (
+  originalLyrics: string,
+  translatedLyrics: string,
+  songTitle: string,
+  blacklist: string[] = [],
+  settings?: UserSettings
+): Promise<{ words: ExtractedVocabulary[]; error?: string }> => {
+  try {
+    if (!originalLyrics.trim() || !translatedLyrics.trim()) {
+      return { words: [], error: INVALID_AI_RESPONSE_ERROR };
+    }
+
+    const aiStyle = settings?.aiStyle || 'lyric';
+    const systemPrompt = getSystemPrompt(aiStyle, true);
+    const blacklistText = blacklist.length > 0
+      ? `Skip words in this blacklist: ${blacklist.join(', ')}`
+      : '';
+    const prompt = `${systemPrompt}
+
+Song: "${songTitle}"
+
+Original lyrics:
+${originalLyrics}
+
+Approved English translation (use exactly as provided):
+${translatedLyrics}
+
+${blacklistText}`;
+
+    const { text, error } = await callAI(prompt, settings, {
+      temperature: 1,
+      maxTokens: 16384,
+    });
+
+    if (error) return { words: [], error };
+    if (!text) return { words: [], error: INVALID_AI_RESPONSE_ERROR };
+
+    const words = parseVocabularyResponse(text);
+    if (!words) return { words: [], error: INVALID_AI_RESPONSE_ERROR };
+
+    const { validWords } = partitionVocabularyByTranslation(words, translatedLyrics);
+    return { words: validWords };
   } catch (error: any) {
     console.error('AI API error:', error);
     const errorMessage = error?.message || error?.toString() || 'Unknown error';
@@ -101,7 +157,7 @@ export const translateLyrics = async (
   lyrics: string,
   style: AIStyle = 'lyric',
   settings?: UserSettings
-): Promise<{ text: string; error?: string } | string> => {
+): Promise<{ text: string; error?: string }> => {
   const styleTranslation = STYLE_PROMPTS[style];
   try {
     const prompt = `Translate the following song lyrics into accurate English. 
@@ -126,6 +182,10 @@ Translate each line/sentence accurately into English:`;
       return { text: '', error };
     }
 
+    if (!text.trim()) {
+      return { text: '', error: INVALID_AI_RESPONSE_ERROR };
+    }
+
     return { text };
   } catch (error: any) {
     console.error('Translation error:', error);
@@ -141,6 +201,79 @@ export interface AnswerEvaluation {
   correctAnswer?: string;
   error?: string;
 }
+
+const INVALID_AI_RESPONSE_ERROR = 'AI 返回格式无效，请重试';
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const parseJsonObject = (text: string): Record<string, unknown> | null => {
+  const jsonMatch = text.match(/\{[\s\S]*\}/);
+  if (!jsonMatch) {
+    return null;
+  }
+
+  try {
+    const parsed: unknown = JSON.parse(jsonMatch[0]);
+    return isRecord(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+};
+
+const VOCABULARY_STRING_FIELDS = [
+  'word',
+  'meaning',
+  'level',
+  'example',
+  'exampleZh',
+  'sentence',
+  'sentenceEn',
+  'replaceWord',
+] as const;
+
+const isExtractedVocabulary = (value: unknown): value is ExtractedVocabulary =>
+  isRecord(value) &&
+  VOCABULARY_STRING_FIELDS.every(
+    (field) => typeof value[field] === 'string' && value[field].trim().length > 0,
+  );
+
+const parseVocabularyResponse = (text: string): ExtractedVocabulary[] | null => {
+  const jsonMatch = text.match(/\[[\s\S]*\]/);
+  if (!jsonMatch) {
+    return null;
+  }
+
+  try {
+    const parsed: unknown = JSON.parse(jsonMatch[0]);
+    return Array.isArray(parsed) && parsed.every(isExtractedVocabulary) ? parsed : null;
+  } catch {
+    return null;
+  }
+};
+
+const parseAnswerEvaluation = (text: string): AnswerEvaluation | null => {
+  const parsed = parseJsonObject(text);
+  if (
+    !parsed ||
+    typeof parsed.isCorrect !== 'boolean' ||
+    typeof parsed.score !== 'number' ||
+    !Number.isFinite(parsed.score) ||
+    parsed.score < 0 ||
+    parsed.score > 100 ||
+    typeof parsed.feedback !== 'string' ||
+    (parsed.correctAnswer !== undefined && typeof parsed.correctAnswer !== 'string')
+  ) {
+    return null;
+  }
+
+  return {
+    isCorrect: parsed.isCorrect,
+    score: parsed.score,
+    feedback: parsed.feedback,
+    ...(parsed.correctAnswer === undefined ? {} : { correctAnswer: parsed.correctAnswer }),
+  };
+};
 
 export const evaluateAnswer = async (
   userAnswer: string,
@@ -171,15 +304,20 @@ Respond with ONLY a JSON object in this exact format:
     const { text, error } = await callAI(prompt, settings, { temperature: 0.3, maxTokens: 512 });
 
     if (error) {
-      return { isCorrect: false, score: 0, feedback: error };
+      return { isCorrect: false, score: 0, feedback: error, error };
     }
 
-    const jsonMatch = text.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) {
-      return { isCorrect: false, score: 0, feedback: '无法评估答案' };
+    const evaluation = parseAnswerEvaluation(text);
+    if (!evaluation) {
+      return {
+        isCorrect: false,
+        score: 0,
+        feedback: INVALID_AI_RESPONSE_ERROR,
+        error: INVALID_AI_RESPONSE_ERROR,
+      };
     }
 
-    return JSON.parse(jsonMatch[0]);
+    return evaluation;
   } catch (error: any) {
     console.error('Answer evaluation error:', error);
     const errorMessage = error?.message || error?.toString() || 'Unknown error';
@@ -193,6 +331,23 @@ export interface PracticeSentence {
   options: string[];
   error?: string;
 }
+
+const parsePracticeSentenceResponse = (
+  text: string,
+): Pick<PracticeSentence, 'sentence' | 'sentenceZh'> | null => {
+  const parsed = parseJsonObject(text);
+  if (
+    !parsed ||
+    typeof parsed.sentence !== 'string' ||
+    !parsed.sentence.trim() ||
+    typeof parsed.sentenceZh !== 'string' ||
+    !parsed.sentenceZh.trim()
+  ) {
+    return null;
+  }
+
+  return { sentence: parsed.sentence, sentenceZh: parsed.sentenceZh };
+};
 
 export const generatePracticeSentence = async (
   word: string,
@@ -222,12 +377,16 @@ Return ONLY valid JSON in this format:
       return { sentence: '____', sentenceZh: meaning, options, error };
     }
 
-    const jsonMatch = text.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) {
-      return { sentence: '____', sentenceZh: meaning, options };
+    const data = parsePracticeSentenceResponse(text);
+    if (!data) {
+      return {
+        sentence: '____',
+        sentenceZh: meaning,
+        options,
+        error: INVALID_AI_RESPONSE_ERROR,
+      };
     }
 
-    const data = JSON.parse(jsonMatch[0]);
     return { ...data, options };
   } catch (error: any) {
     console.error('Generate practice sentence error:', error);
@@ -241,6 +400,13 @@ export interface TranslateQuestion {
   sentenceZh: string;
   error?: string;
 }
+
+const parseTranslateQuestionResponse = (text: string): string | null => {
+  const parsed = parseJsonObject(text);
+  return parsed && typeof parsed.sentenceZh === 'string' && parsed.sentenceZh.trim()
+    ? parsed.sentenceZh
+    : null;
+};
 
 export const generateTranslateQuestion = async (
   word: string,
@@ -264,13 +430,12 @@ Return ONLY valid JSON in this format:
       return { word, sentenceZh: meaning, error };
     }
 
-    const jsonMatch = text.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) {
-      return { word, sentenceZh: meaning };
+    const sentenceZh = parseTranslateQuestionResponse(text);
+    if (!sentenceZh) {
+      return { word, sentenceZh: meaning, error: INVALID_AI_RESPONSE_ERROR };
     }
 
-    const parsed = JSON.parse(jsonMatch[0]);
-    return { word, sentenceZh: parsed.sentenceZh || parsed.sentence || meaning };
+    return { word, sentenceZh };
   } catch (error: any) {
     console.error('Generate translate question error:', error);
     const errorMessage = error?.message || error?.toString() || 'Unknown error';
@@ -301,11 +466,21 @@ Reason: [具体原因]`;
     const { text, error } = await callAI(prompt, settings, { temperature: 0.3, maxTokens: 512 });
 
     if (error) {
-      return { isCorrect: false, score: 0, correctAnswer: '', feedback: error };
+      return { isCorrect: false, score: 0, correctAnswer: '', feedback: error, error };
     }
 
-    const parsed = parseTranslationResponse(text, userAnswer);
-    return parsed;
+    const evaluation = parseTranslationResponse(text);
+    if (!evaluation) {
+      return {
+        isCorrect: false,
+        score: 0,
+        correctAnswer: '',
+        feedback: INVALID_AI_RESPONSE_ERROR,
+        error: INVALID_AI_RESPONSE_ERROR,
+      };
+    }
+
+    return evaluation;
   } catch (error: any) {
     console.error('Translation evaluation error:', error);
     const errorMessage = error?.message || error?.toString() || 'Unknown error';
@@ -314,30 +489,28 @@ Reason: [具体原因]`;
 };
 
 const parseTranslationResponse = (
-  response: string,
-  userAnswer: string
-): { isCorrect: boolean; score: number; correctAnswer: string; feedback: string } => {
-  try {
-    const scoreMatch = response.match(/Score:\s*(\d+)\s*\/\s*100/i);
-    const correctMatch = response.match(/Correct:\s*"([^"]+)"/i);
-    const reasonMatch = response.match(/Reason:\s*(.+)/i);
+  response: string
+): AnswerEvaluation | null => {
+  const scoreMatch = response.match(/Score:\s*(\d+)\s*\/\s*100/i);
+  const correctMatch = response.match(/Correct:\s*"([^"]+)"/i);
+  const reasonMatch = response.match(/Reason:\s*(.+)/i);
 
-    const score = scoreMatch ? parseInt(scoreMatch[1], 10) : 0;
-    const correctAnswer = correctMatch ? correctMatch[1] : '';
-    const feedback = reasonMatch ? reasonMatch[1].trim() : '无法评估答案';
-
-    return {
-      isCorrect: score >= 70,
-      score,
-      correctAnswer,
-      feedback,
-    };
-  } catch (error) {
-    return {
-      isCorrect: false,
-      score: 0,
-      correctAnswer: '',
-      feedback: '无法解析评估结果',
-    };
+  if (!scoreMatch || !correctMatch || !reasonMatch) {
+    return null;
   }
+
+  const score = Number.parseInt(scoreMatch[1], 10);
+  const correctAnswer = correctMatch[1].trim();
+  const feedback = reasonMatch[1].trim();
+
+  if (!Number.isInteger(score) || score < 0 || score > 100 || !correctAnswer || !feedback) {
+    return null;
+  }
+
+  return {
+    isCorrect: score >= 70,
+    score,
+    correctAnswer,
+    feedback,
+  };
 };

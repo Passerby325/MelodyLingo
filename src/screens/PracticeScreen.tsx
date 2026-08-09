@@ -11,8 +11,16 @@ import {
   Platform,
 } from 'react-native';
 import { COLORS } from '../constants';
+import {
+  advancePracticeProgress,
+  createPracticeProgress,
+  evaluateExactWordAnswer,
+  getPracticeAvailability,
+  PracticeMode,
+  recordPracticeOutcome,
+} from '../domain/practice';
 import { useAppStore } from '../store';
-import { Word } from '../types';
+import { Word, WrongAnswer } from '../types';
 import {
   AnswerEvaluation,
   PracticeSentence,
@@ -24,7 +32,6 @@ import {
 } from '../services/gemini';
 
 type WordRange = 'all' | 'learning' | 'mastered';
-type PracticeMode = '4choice' | 'fill' | 'translate';
 type PracticeStep = 'select' | 'practice';
 
 interface PracticeScreenProps {
@@ -32,7 +39,13 @@ interface PracticeScreenProps {
 }
 
 export const PracticeScreen: React.FC<PracticeScreenProps> = ({ navigation }) => {
-  const { words, settings, addWrongAnswer } = useAppStore();
+  const {
+    words,
+    settings,
+    addWrongAnswer,
+    removeWrongAnswer,
+    recordPracticeResult,
+  } = useAppStore();
   
   const [wordRange, setWordRange] = useState<WordRange>('all');
   const [practiceMode, setPracticeMode] = useState<PracticeMode>('fill');
@@ -40,8 +53,9 @@ export const PracticeScreen: React.FC<PracticeScreenProps> = ({ navigation }) =>
   const [questionCount, setQuestionCount] = useState(10);
   
   const [practiceWords, setPracticeWords] = useState<Word[]>([]);
-  const [practiceIndex, setPracticeIndex] = useState(0);
-  const [practiceScore, setPracticeScore] = useState(0);
+  const [practiceProgress, setPracticeProgress] = useState(() => createPracticeProgress(0));
+  const practiceIndex = practiceProgress.currentIndex;
+  const practiceScore = practiceProgress.correctAnswers;
   const [userAnswer, setUserAnswer] = useState('');
   const [practiceSentence, setPracticeSentence] = useState<PracticeSentence | null>(null);
   const [translateQuestion, setTranslateQuestion] = useState<TranslateQuestion | null>(null);
@@ -49,6 +63,25 @@ export const PracticeScreen: React.FC<PracticeScreenProps> = ({ navigation }) =>
   const [isEvaluating, setIsEvaluating] = useState(false);
   const [selectedAnswer, setSelectedAnswer] = useState<string | null>(null);
   const [options, setOptions] = useState<string[]>([]);
+
+  const persistGradedAttempt = async (
+    wordId: string,
+    isCorrect: boolean,
+    wrongAnswer?: WrongAnswer
+  ) => {
+    if (!wrongAnswer) {
+      await recordPracticeResult(wordId, isCorrect);
+      return;
+    }
+
+    await addWrongAnswer(wrongAnswer);
+    try {
+      await recordPracticeResult(wordId, isCorrect);
+    } catch (error) {
+      await removeWrongAnswer(wrongAnswer.id);
+      throw error;
+    }
+  };
 
   const wordRangeOptions: { value: WordRange; label: string }[] = [
     { value: 'all', label: 'All' },
@@ -85,29 +118,32 @@ export const PracticeScreen: React.FC<PracticeScreenProps> = ({ navigation }) =>
 
   const startPractice = () => {
     const availableWords = getAvailableWords();
+    const availability = getPracticeAvailability(practiceMode, availableWords.length);
+
+    if (!availability.canStart) {
+      Alert.alert(
+        'Not enough words',
+        `Need at least ${availability.minimumWords} ${availability.minimumWords === 1 ? 'word' : 'words'} for this mode`
+      );
+      return;
+    }
+
+    if (questionCount < 1) {
+      Alert.alert('Invalid question count', 'Choose at least one question');
+      return;
+    }
+
     const maxQuestions = Math.min(questionCount, availableWords.length);
-    
-    if (availableWords.length < 4) {
-      Alert.alert('Not enough words', 'Need at least 4 words to practice');
-      return;
-    }
-
-    if (questionCount > availableWords.length) {
-      Alert.alert('Too many questions', `Only ${availableWords.length} words available`);
-      return;
-    }
-
     const shuffled = [...availableWords].sort(() => Math.random() - 0.5).slice(0, maxQuestions);
     setPracticeWords(shuffled);
-    setPracticeIndex(0);
-    setPracticeScore(0);
+    setPracticeProgress(createPracticeProgress(shuffled.length));
     setUserAnswer('');
     setPracticeResult(null);
     setPracticeStep('practice');
     setSelectedAnswer(null);
 
     if (practiceMode === '4choice') {
-      const currentOptions = generateOptions(shuffled[0], shuffled);
+      const currentOptions = generateOptions(shuffled[0], availableWords);
       setOptions(currentOptions);
       loadPracticeSentence(shuffled[0], shuffled);
     } else if (practiceMode === 'translate') {
@@ -125,7 +161,8 @@ export const PracticeScreen: React.FC<PracticeScreenProps> = ({ navigation }) =>
     
     const result = await generateTranslateQuestion(word.word, word.meaning, settings);
     if (result.error) {
-      Alert.alert('API Request Failed', result.error);
+      Alert.alert('Practice unavailable', result.error);
+      setPracticeStep('select');
       return;
     }
     setTranslateQuestion(result);
@@ -140,48 +177,67 @@ export const PracticeScreen: React.FC<PracticeScreenProps> = ({ navigation }) =>
     const otherWords = allWords.filter(w => w.id !== word.id).map(w => w.word);
     const result = await generatePracticeSentence(word.word, word.meaning, otherWords, settings);
     if (result.error) {
-      Alert.alert('API Request Failed', result.error);
+      Alert.alert('Practice unavailable', result.error);
+      setPracticeStep('select');
       return;
     }
     setPracticeSentence(result);
   };
 
-  const handleSelectOption = (answer: string) => {
+  const handleSelectOption = async (answer: string) => {
+    if (isEvaluating || practiceProgress.isAnswered) return;
+
     const currentWord = practiceWords[practiceIndex];
     const isCorrect = answer.toLowerCase() === currentWord.word.toLowerCase();
-    
-    setSelectedAnswer(answer);
-    
     const result = {
       isCorrect,
       score: isCorrect ? 100 : 0,
       feedback: isCorrect ? 'Correct!' : `The answer is "${currentWord.word}"`
     };
-    setPracticeResult(result);
-    
-    if (isCorrect) {
-      setPracticeScore(prev => prev + 1);
-    } else {
-      addWrongAnswer({
-        id: Date.now().toString() + Math.random(),
-        wordId: currentWord.id,
-        word: currentWord.word,
-        meaning: currentWord.meaning,
-        userAnswer: answer,
-        correctAnswer: currentWord.word,
-        sentence: practiceSentence?.sentence || '',
-        sentenceEn: practiceSentence?.sentenceZh || '',
-        score: 0,
-        feedback: 'Wrong answer selected',
-        songTitle: '',
-        createdAt: Date.now(),
-        errorType: '4choice',
-      });
+
+    setIsEvaluating(true);
+    try {
+      await persistGradedAttempt(
+        currentWord.id,
+        isCorrect,
+        isCorrect ? undefined : {
+          id: Date.now().toString() + Math.random(),
+          wordId: currentWord.id,
+          word: currentWord.word,
+          meaning: currentWord.meaning,
+          userAnswer: answer,
+          correctAnswer: currentWord.word,
+          sentence: practiceSentence?.sentence || '',
+          sentenceEn: practiceSentence?.sentenceZh || '',
+          score: 0,
+          feedback: 'Wrong answer selected',
+          songTitle: '',
+          createdAt: Date.now(),
+          errorType: '4choice',
+        }
+      );
+
+      setSelectedAnswer(answer);
+      setPracticeResult(result);
+      setPracticeProgress((progress) =>
+        recordPracticeOutcome(progress, isCorrect ? 'correct' : 'wrong')
+      );
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      Alert.alert('Practice unavailable', errorMessage);
+      setPracticeProgress((progress) => recordPracticeOutcome(progress, 'system_error'));
+    } finally {
+      setIsEvaluating(false);
     }
   };
 
   const submitAnswer = async () => {
-    if ((!practiceSentence && practiceMode !== 'translate') || !userAnswer.trim()) return;
+    if (
+      isEvaluating ||
+      practiceProgress.isAnswered ||
+      (!practiceSentence && practiceMode !== 'translate') ||
+      !userAnswer.trim()
+    ) return;
     
     const currentWord = practiceWords[practiceIndex];
     setIsEvaluating(true);
@@ -196,16 +252,15 @@ export const PracticeScreen: React.FC<PracticeScreenProps> = ({ navigation }) =>
           settings
         );
         if (evalResult.error) {
-          Alert.alert('API Request Failed', evalResult.error);
-          setIsEvaluating(false);
+          Alert.alert('Practice unavailable', evalResult.error);
           return;
         }
         result = evalResult;
-        setPracticeResult(result);
-        if (result.isCorrect || result.score >= 70) {
-          setPracticeScore(prev => prev + 1);
-        } else {
-          addWrongAnswer({
+        const isCorrect = result.isCorrect || result.score >= 70;
+        await persistGradedAttempt(
+          currentWord.id,
+          isCorrect,
+          isCorrect ? undefined : {
             id: Date.now().toString() + Math.random(),
             wordId: currentWord.id,
             word: currentWord.word,
@@ -219,28 +274,32 @@ export const PracticeScreen: React.FC<PracticeScreenProps> = ({ navigation }) =>
             songTitle: '',
             createdAt: Date.now(),
             errorType: 'translate',
-          });
-        }
-      } else if (practiceMode === 'fill') {
-        const evalResult = await evaluateAnswer(
-          userAnswer.trim(),
-          currentWord.word,
-          practiceSentence!.sentence,
-          practiceSentence!.sentenceZh,
-          currentWord.meaning,
-          settings
+          }
         );
+        setPracticeResult(result);
+        setPracticeProgress((progress) =>
+          recordPracticeOutcome(progress, isCorrect ? 'correct' : 'wrong')
+        );
+      } else if (practiceMode === 'fill') {
+        const exactResult = evaluateExactWordAnswer(userAnswer, currentWord.word);
+        const evalResult: AnswerEvaluation = exactResult ?? await evaluateAnswer(
+            userAnswer.trim(),
+            currentWord.word,
+            practiceSentence!.sentence,
+            practiceSentence!.sentenceZh,
+            currentWord.meaning,
+            settings
+          );
         if (evalResult.error) {
-          Alert.alert('API Request Failed', evalResult.error);
-          setIsEvaluating(false);
+          Alert.alert('Practice unavailable', evalResult.error);
           return;
         }
         result = evalResult;
-        setPracticeResult(result);
-        if (result.isCorrect || result.score >= 70) {
-          setPracticeScore(prev => prev + 1);
-        } else {
-          addWrongAnswer({
+        const isCorrect = result.isCorrect || result.score >= 70;
+        await persistGradedAttempt(
+          currentWord.id,
+          isCorrect,
+          isCorrect ? undefined : {
             id: Date.now().toString() + Math.random(),
             wordId: currentWord.id,
             word: currentWord.word,
@@ -254,33 +313,34 @@ export const PracticeScreen: React.FC<PracticeScreenProps> = ({ navigation }) =>
             songTitle: '',
             createdAt: Date.now(),
             errorType: 'fill',
-          });
-        }
+          }
+        );
+        setPracticeResult(result);
+        setPracticeProgress((progress) =>
+          recordPracticeOutcome(progress, isCorrect ? 'correct' : 'wrong')
+        );
       }
     } catch (error) {
-      const isCorrect = userAnswer.trim().toLowerCase() === currentWord.word.toLowerCase();
-      setPracticeResult({
-        isCorrect,
-        score: isCorrect ? 100 : 0,
-        feedback: isCorrect ? 'Correct!' : 'Wrong'
-      });
-      if (isCorrect) setPracticeScore(prev => prev + 1);
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      Alert.alert('Practice unavailable', errorMessage);
+      setPracticeProgress((progress) => recordPracticeOutcome(progress, 'system_error'));
     } finally {
       setIsEvaluating(false);
     }
   };
 
   const nextQuestion = () => {
-    if (practiceIndex < practiceWords.length - 1) {
-      const nextIdx = practiceIndex + 1;
+    const next = advancePracticeProgress(practiceProgress);
+    if (!next.completed) {
+      const nextIdx = next.progress.currentIndex;
       
-      setPracticeIndex(nextIdx);
+      setPracticeProgress(next.progress);
       setSelectedAnswer(null);
       setUserAnswer('');
       setPracticeResult(null);
       
       if (practiceMode === '4choice') {
-        const currentOptions = generateOptions(practiceWords[nextIdx], practiceWords);
+        const currentOptions = generateOptions(practiceWords[nextIdx], getAvailableWords());
         setOptions(currentOptions);
         loadPracticeSentence(practiceWords[nextIdx], practiceWords);
       } else if (practiceMode === 'translate') {
@@ -291,7 +351,7 @@ export const PracticeScreen: React.FC<PracticeScreenProps> = ({ navigation }) =>
     } else {
       Alert.alert(
         'Practice Complete!',
-        `You got ${practiceScore}/${practiceWords.length} correct!`,
+        `You got ${practiceProgress.correctAnswers}/${practiceWords.length} correct!`,
         [{ text: 'OK', onPress: () => setPracticeStep('select') }]
       );
     }
@@ -340,8 +400,10 @@ export const PracticeScreen: React.FC<PracticeScreenProps> = ({ navigation }) =>
                         styles.optionButton,
                         selectedAnswer === option && (option === currentWord.word ? styles.optionCorrect : styles.optionWrong)
                       ]}
-                      onPress={() => !practiceResult && handleSelectOption(option)}
-                      disabled={!!practiceResult}
+                      onPress={() => {
+                        if (!practiceResult) void handleSelectOption(option);
+                      }}
+                      disabled={!!practiceResult || isEvaluating}
                     >
                       <Text style={[
                         styles.optionText,

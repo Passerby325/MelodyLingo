@@ -9,9 +9,16 @@ import {
   Alert,
 } from 'react-native';
 import { COLORS } from '../constants';
-import { isSourceForSong } from '../domain/library';
+import { isSourceForAnySong } from '../domain/library';
+import {
+  advancePracticeProgress,
+  createPracticeProgress,
+  evaluateExactWordAnswer,
+  getPracticeAvailability,
+  recordPracticeOutcome,
+} from '../domain/practice';
 import { useAppStore } from '../store';
-import { Word, Source, Song } from '../types';
+import { Word, Source, Song, WrongAnswer } from '../types';
 import { evaluateAnswer, AnswerEvaluation } from '../services/gemini';
 
 interface ArenaScreenProps {
@@ -35,7 +42,15 @@ interface Challenge {
 }
 
 export const ArenaScreen: React.FC<ArenaScreenProps> = ({ navigation }) => {
-  const { words, sources, songs, settings, addWrongAnswer } = useAppStore();
+  const {
+    words,
+    sources,
+    songs,
+    settings,
+    addWrongAnswer,
+    removeWrongAnswer,
+    recordPracticeResult,
+  } = useAppStore();
   
   const [arenaStep, setArenaStep] = useState<ArenaStep>('settings');
   const [searchQuery, setSearchQuery] = useState('');
@@ -47,13 +62,33 @@ export const ArenaScreen: React.FC<ArenaScreenProps> = ({ navigation }) => {
   const [challengeMode, setChallengeMode] = useState<ChallengeMode>('fill');
   
   const [challenges, setChallenges] = useState<Challenge[]>([]);
-  const [currentIndex, setCurrentIndex] = useState(0);
+  const [practiceProgress, setPracticeProgress] = useState(() => createPracticeProgress(0));
+  const currentIndex = practiceProgress.currentIndex;
   const [selectedAnswer, setSelectedAnswer] = useState<string | null>(null);
   const [userInput, setUserInput] = useState('');
   const [hintLevel, setHintLevel] = useState(0);
-  const [score, setScore] = useState(0);
+  const score = practiceProgress.correctAnswers;
   const [isEvaluating, setIsEvaluating] = useState(false);
   const [evaluationResult, setEvaluationResult] = useState<AnswerEvaluation | null>(null);
+
+  const persistGradedAttempt = async (
+    wordId: string,
+    isCorrect: boolean,
+    wrongAnswer?: WrongAnswer
+  ) => {
+    if (!wrongAnswer) {
+      await recordPracticeResult(wordId, isCorrect);
+      return;
+    }
+
+    await addWrongAnswer(wrongAnswer);
+    try {
+      await recordPracticeResult(wordId, isCorrect);
+    } catch (error) {
+      await removeWrongAnswer(wrongAnswer.id);
+      throw error;
+    }
+  };
 
   const sortedSongs = useMemo(() => {
     return [...songs].sort((a, b) => b.createdAt - a.createdAt);
@@ -72,17 +107,20 @@ export const ArenaScreen: React.FC<ArenaScreenProps> = ({ navigation }) => {
   const availableWords = useMemo(() => {
     let filtered = words.filter(w => !w.isMastered);
     if (mode === 'single' && selectedSong) {
-      const songSources = sources.filter((source) => isSourceForSong(source, selectedSong));
+      const songSources = sources.filter((source) =>
+        isSourceForAnySong(source, [selectedSong], songs)
+      );
       const wordIds = [...new Set(songSources.map(s => s.wordId))];
       filtered = filtered.filter(w => wordIds.includes(w.id));
     } else if (mode === 'mixed' && selectedSongs.length > 0) {
-      const songTitles = selectedSongs.map(s => s.title);
-      const songSources = sources.filter(s => songTitles.includes(s.songTitle));
+      const songSources = sources.filter((source) =>
+        isSourceForAnySong(source, selectedSongs, songs)
+      );
       const wordIds = [...new Set(songSources.map(s => s.wordId))];
       filtered = filtered.filter(w => wordIds.includes(w.id));
     }
     return filtered;
-  }, [mode, selectedSong, selectedSongs, words, sources]);
+  }, [mode, selectedSong, selectedSongs, words, sources, songs]);
 
   const goToSongSelect = () => {
     if (mode === 'all') {
@@ -93,8 +131,12 @@ export const ArenaScreen: React.FC<ArenaScreenProps> = ({ navigation }) => {
   };
 
   const startChallenge = () => {
-    if (availableWords.length < 4) {
-      Alert.alert('Not enough words', 'Need at least 4 words to start');
+    const availability = getPracticeAvailability(challengeMode, availableWords.length);
+    if (!availability.canStart) {
+      Alert.alert(
+        'Not enough words',
+        `Need at least ${availability.minimumWords} ${availability.minimumWords === 1 ? 'word' : 'words'} to start`
+      );
       return;
     }
 
@@ -103,7 +145,16 @@ export const ArenaScreen: React.FC<ArenaScreenProps> = ({ navigation }) => {
     const selectedWords = shuffled.slice(0, Math.min(count, shuffled.length));
     
     const newChallenges: Challenge[] = selectedWords.map(word => {
-      const wordSources = sources.filter(s => s.wordId === word.id);
+      const wordSources = sources.filter((source) => {
+        if (source.wordId !== word.id) return false;
+        if (mode === 'single' && selectedSong) {
+          return isSourceForAnySong(source, [selectedSong], songs);
+        }
+        if (mode === 'mixed') {
+          return isSourceForAnySong(source, selectedSongs, songs);
+        }
+        return true;
+      });
       const source = wordSources[Math.floor(Math.random() * wordSources.length)];
       
       const otherWords = words.filter(w => w.id !== word.id);
@@ -135,8 +186,7 @@ export const ArenaScreen: React.FC<ArenaScreenProps> = ({ navigation }) => {
     });
 
     setChallenges(newChallenges);
-    setCurrentIndex(0);
-    setScore(0);
+    setPracticeProgress(createPracticeProgress(newChallenges.length));
     setHintLevel(0);
     setSelectedAnswer(null);
     setUserInput('');
@@ -144,28 +194,39 @@ export const ArenaScreen: React.FC<ArenaScreenProps> = ({ navigation }) => {
   };
 
   const handleSubmit = async () => {
-    if (challengeMode === 'fill' && userInput.trim()) {
+    if (
+      challengeMode === 'fill' &&
+      userInput.trim() &&
+      !isEvaluating &&
+      !practiceProgress.isAnswered
+    ) {
       const currentChallenge = challenges[currentIndex];
       setIsEvaluating(true);
       
       try {
-        const result = await evaluateAnswer(
-          userInput.trim(),
-          currentChallenge.correctAnswer,
-          currentChallenge.sentence,
-          currentChallenge.sentenceEn,
-          currentChallenge.word.meaning,
-          settings
-        );
+        const result: AnswerEvaluation = evaluateExactWordAnswer(
+          userInput,
+          currentChallenge.correctAnswer
+        ) ?? await evaluateAnswer(
+            userInput.trim(),
+            currentChallenge.correctAnswer,
+            currentChallenge.sentence,
+            currentChallenge.sentenceEn,
+            currentChallenge.word.meaning,
+            settings
+          );
+
+        if (result.error) {
+          Alert.alert('Practice unavailable', result.error);
+          setPracticeProgress((progress) => recordPracticeOutcome(progress, 'system_error'));
+          return;
+        }
         
-        setEvaluationResult(result);
-        
-        if (result.isCorrect || result.score >= 70) {
-          setSelectedAnswer('correct');
-          setScore(score + 1);
-        } else {
-          setSelectedAnswer('wrong');
-          addWrongAnswer({
+        const isCorrect = result.isCorrect || result.score >= 70;
+        await persistGradedAttempt(
+          currentChallenge.word.id,
+          isCorrect,
+          isCorrect ? undefined : {
             id: Date.now().toString() + Math.random(),
             wordId: currentChallenge.word.id,
             word: currentChallenge.word.word,
@@ -179,81 +240,82 @@ export const ArenaScreen: React.FC<ArenaScreenProps> = ({ navigation }) => {
             songTitle: currentChallenge.songTitle,
             createdAt: Date.now(),
             errorType: 'fill',
-          });
-        }
-      } catch (error: any) {
-        console.error('Evaluation error:', error);
-        const errorMessage = error?.message || error?.toString() || 'Unknown error';
-        Alert.alert('API请求失败', `评估出错: ${errorMessage}`);
-        const isCorrect = userInput.trim().toLowerCase() === currentChallenge.correctAnswer.toLowerCase();
+          }
+        );
+
+        setEvaluationResult(result);
         setSelectedAnswer(isCorrect ? 'correct' : 'wrong');
-        if (isCorrect) {
-          setScore(score + 1);
-        } else {
-          addWrongAnswer({
-            id: Date.now().toString() + Math.random(),
-            wordId: currentChallenge.word.id,
-            word: currentChallenge.word.word,
-            meaning: currentChallenge.word.meaning,
-            userAnswer: userInput.trim(),
-            correctAnswer: currentChallenge.correctAnswer,
-            sentence: currentChallenge.sentence,
-            sentenceEn: currentChallenge.sentenceEn,
-            score: 0,
-            feedback: 'Evaluation failed',
-            songTitle: currentChallenge.songTitle,
-            createdAt: Date.now(),
-            errorType: 'fill',
-          });
-        }
+        setPracticeProgress((progress) =>
+          recordPracticeOutcome(progress, isCorrect ? 'correct' : 'wrong')
+        );
+      } catch (error: unknown) {
+        const errorMessage = error instanceof Error ? error.message : String(error);
+        Alert.alert('Practice unavailable', errorMessage);
+        setPracticeProgress((progress) => recordPracticeOutcome(progress, 'system_error'));
       } finally {
         setIsEvaluating(false);
       }
     }
   };
 
-  const handleSelectOption = (answer: string) => {
+  const handleSelectOption = async (answer: string) => {
+    if (isEvaluating || practiceProgress.isAnswered) return;
+
     const currentChallenge = challenges[currentIndex];
     const isCorrect = answer === currentChallenge.word.word;
-    
-    setChallenges(prev => {
-      const updated = [...prev];
-      updated[currentIndex] = { ...updated[currentIndex], selectedAnswer: answer };
-      return updated;
-    });
-    setSelectedAnswer(isCorrect ? 'correct' : 'wrong');
-    
-    if (isCorrect) {
-      setScore(score + 1);
-    } else {
-      addWrongAnswer({
-        id: Date.now().toString() + Math.random(),
-        wordId: currentChallenge.word.id,
-        word: currentChallenge.word.word,
-        meaning: currentChallenge.word.meaning,
-        userAnswer: answer,
-        correctAnswer: currentChallenge.correctAnswer,
-        sentence: currentChallenge.sentence,
-        sentenceEn: currentChallenge.sentenceEn,
-        score: 0,
-        feedback: 'Wrong answer selected',
-        songTitle: currentChallenge.songTitle,
-        createdAt: Date.now(),
-        errorType: '4choice',
+
+    setIsEvaluating(true);
+    try {
+      await persistGradedAttempt(
+        currentChallenge.word.id,
+        isCorrect,
+        isCorrect ? undefined : {
+          id: Date.now().toString() + Math.random(),
+          wordId: currentChallenge.word.id,
+          word: currentChallenge.word.word,
+          meaning: currentChallenge.word.meaning,
+          userAnswer: answer,
+          correctAnswer: currentChallenge.correctAnswer,
+          sentence: currentChallenge.sentence,
+          sentenceEn: currentChallenge.sentenceEn,
+          score: 0,
+          feedback: 'Wrong answer selected',
+          songTitle: currentChallenge.songTitle,
+          createdAt: Date.now(),
+          errorType: '4choice',
+        }
+      );
+
+      setChallenges(prev => {
+        const updated = [...prev];
+        updated[currentIndex] = { ...updated[currentIndex], selectedAnswer: answer };
+        return updated;
       });
+      setSelectedAnswer(isCorrect ? 'correct' : 'wrong');
+      setPracticeProgress((progress) =>
+        recordPracticeOutcome(progress, isCorrect ? 'correct' : 'wrong')
+      );
+    } catch (error: unknown) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      Alert.alert('Practice unavailable', errorMessage);
+      setPracticeProgress((progress) => recordPracticeOutcome(progress, 'system_error'));
+    } finally {
+      setIsEvaluating(false);
     }
   };
 
   const nextChallenge = () => {
-    if (currentIndex < challenges.length - 1) {
-      setCurrentIndex(currentIndex + 1);
+    const next = advancePracticeProgress(practiceProgress);
+    if (!next.completed) {
+      setPracticeProgress(next.progress);
       setSelectedAnswer(null);
       setUserInput('');
       setHintLevel(0);
+      setEvaluationResult(null);
     } else {
       Alert.alert(
         'Challenge Complete!',
-        `You got ${score}/${challenges.length} correct!`,
+        `You got ${practiceProgress.correctAnswers}/${challenges.length} correct!`,
         [{ text: 'OK', onPress: () => setArenaStep('settings') }]
       );
     }
@@ -388,9 +450,12 @@ export const ArenaScreen: React.FC<ArenaScreenProps> = ({ navigation }) => {
         </View>
 
         <TouchableOpacity
-          style={[styles.nextButton, availableWords.length < 4 && styles.nextButtonDisabled]}
+          style={[
+            styles.nextButton,
+            !getPracticeAvailability(challengeMode, availableWords.length).canStart && styles.nextButtonDisabled,
+          ]}
           onPress={goToSongSelect}
-          disabled={availableWords.length < 4}
+          disabled={!getPracticeAvailability(challengeMode, availableWords.length).canStart}
         >
           <Text style={styles.nextButtonText}>{mode === 'single' ? 'Next →' : 'Start →'}</Text>
         </TouchableOpacity>
@@ -434,7 +499,9 @@ export const ArenaScreen: React.FC<ArenaScreenProps> = ({ navigation }) => {
 
         <View style={styles.songGrid}>
           {availableSongs.map(song => {
-            const songSources = sources.filter((source) => isSourceForSong(source, song));
+            const songSources = sources.filter((source) =>
+              isSourceForAnySong(source, [song], songs)
+            );
             const wordCount = [...new Set(songSources.map(s => s.wordId))].length;
             const isSelected = mode === 'mixed' ? selectedSongs.some(s => s.id === song.id) : selectedSong?.id === song.id;
             
@@ -538,8 +605,10 @@ export const ArenaScreen: React.FC<ArenaScreenProps> = ({ navigation }) => {
                   isSelected && selectedAnswer === 'wrong' && styles.optionWrong,
                   showAsCorrect && styles.optionCorrect,
                 ]}
-                onPress={() => !selectedAnswer && handleSelectOption(option)}
-                disabled={!!selectedAnswer}
+                onPress={() => {
+                  if (!selectedAnswer) void handleSelectOption(option);
+                }}
+                disabled={!!selectedAnswer || isEvaluating}
               >
                 <Text style={styles.optionText}>{option}</Text>
                 {showAsCorrect && <Text style={styles.correctBadge}>✓</Text>}

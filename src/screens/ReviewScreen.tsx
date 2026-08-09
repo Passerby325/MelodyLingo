@@ -21,8 +21,10 @@ import {
   ScrollView,
   KeyboardAvoidingView,
   Platform,
+  Alert,
 } from 'react-native';
 import { COLORS } from '../constants';
+import { evaluateExactWordAnswer } from '../domain/practice';
 import { useAppStore } from '../store';
 import { WrongAnswer } from '../types';
 import { AnswerEvaluation, evaluateAnswer, evaluateTranslation } from '../services/gemini';
@@ -49,7 +51,13 @@ interface ReviewScreenProps {
  */
 export const ReviewScreen: React.FC<ReviewScreenProps> = ({ navigation }) => {
   // 从 store 获取错题数据和操作方法
-  const { wrongAnswers = [], removeWrongAnswer, clearWrongAnswers } = useAppStore();
+  const {
+    wrongAnswers = [],
+    addWrongAnswer,
+    removeWrongAnswer,
+    clearWrongAnswers,
+    recordPracticeResult,
+  } = useAppStore();
   
   // 页面模式：'list' 显示错题列表，'practice' 显示练习界面
   const [mode, setMode] = useState<'list' | 'practice'>('list');
@@ -133,8 +141,37 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({ navigation }) => {
   /**
    * 清除所有错题
    */
-  const handleClearAll = () => {
-    clearWrongAnswers();
+  const handleClearAll = async () => {
+    try {
+      await clearWrongAnswers();
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      Alert.alert('Practice unavailable', errorMessage);
+    }
+  };
+
+  const handleRemoveWrongAnswer = async (id: string) => {
+    try {
+      await removeWrongAnswer(id);
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      Alert.alert('Practice unavailable', errorMessage);
+    }
+  };
+
+  const persistReviewAttempt = async (item: WrongAnswer, isCorrect: boolean) => {
+    if (!isCorrect) {
+      await recordPracticeResult(item.wordId, false);
+      return;
+    }
+
+    await removeWrongAnswer(item.id);
+    try {
+      await recordPracticeResult(item.wordId, true);
+    } catch (error) {
+      await addWrongAnswer(item);
+      throw error;
+    }
   };
 
   /**
@@ -172,7 +209,7 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({ navigation }) => {
    * 4. 分数 >= 70 或答对则得分并移除错题
    */
   const handleSubmitAnswer = async () => {
-    if (!practiceAnswers[currentIndex] || !userAnswer.trim()) return;
+    if (!practiceAnswers[currentIndex] || !userAnswer.trim() || isEvaluating || result) return;
     
     const currentItem = practiceAnswers[currentIndex];
     setIsEvaluating(true);
@@ -190,35 +227,33 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({ navigation }) => {
         );
       } else {
         // 其他题：使用答案评估函数
-        evalResult = await evaluateAnswer(
-          userAnswer.trim(),
-          currentItem.correctAnswer,
-          currentItem.sentence,
-          currentItem.sentenceEn,
-          currentItem.meaning,
-          useAppStore.getState().settings
-        );
+        evalResult = evaluateExactWordAnswer(userAnswer, currentItem.correctAnswer) ??
+          await evaluateAnswer(
+            userAnswer.trim(),
+            currentItem.correctAnswer,
+            currentItem.sentence,
+            currentItem.sentenceEn,
+            currentItem.meaning,
+            useAppStore.getState().settings
+          );
+      }
+
+      if (evalResult.error) {
+        Alert.alert('Practice unavailable', evalResult.error);
+        return;
       }
       
-      setResult(evalResult);
-      
+      const isCorrect = evalResult.isCorrect || evalResult.score >= 70;
+      await persistReviewAttempt(currentItem, isCorrect);
+
       // 分数 >= 70 视为正确，加分并移除错题
-      if (evalResult.isCorrect || evalResult.score >= 70) {
-        setScore(score + 1);
-        removeWrongAnswer(currentItem.id);
-      }
-    } catch (error) {
-      // 错误处理：简单比较答案
-      const isCorrect = userAnswer.trim().toLowerCase() === currentItem.correctAnswer.toLowerCase();
-      setResult({
-        isCorrect,
-        score: isCorrect ? 100 : 0,
-        feedback: isCorrect ? 'Correct!' : 'Wrong answer',
-      });
       if (isCorrect) {
-        setScore(score + 1);
-        removeWrongAnswer(currentItem.id);
+        setScore((currentScore) => currentScore + 1);
       }
+      setResult(evalResult);
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      Alert.alert('Practice unavailable', errorMessage);
     } finally {
       setIsEvaluating(false);
     }
@@ -250,7 +285,7 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({ navigation }) => {
   const renderListItem = ({ item }: { item: WrongAnswer }) => (
     <ReviewCard 
       item={item} 
-      onDelete={removeWrongAnswer}
+      onDelete={handleRemoveWrongAnswer}
       selected={selectedIds.has(item.id)}
       selectMode={selectMode}
       onToggleSelect={() => toggleSelect(item.id)}
@@ -466,7 +501,7 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({ navigation }) => {
  */
 const ReviewCard: React.FC<{
   item: WrongAnswer;           // 错题数据
-  onDelete: (id: string) => void;  // 删除回调
+  onDelete: (id: string) => Promise<void> | void;  // 删除回调
   selected?: boolean;          // 是否被选中
   selectMode?: boolean;       // 是否处于选择模式
   onToggleSelect?: () => void;  // 切换选择回调
@@ -508,7 +543,7 @@ const ReviewCard: React.FC<{
         </View>
         {/* 非选择模式下显示删除按钮 */}
         {!selectMode && (
-          <TouchableOpacity onPress={() => onDelete(item.id)}>
+          <TouchableOpacity onPress={() => void onDelete(item.id)}>
             <Text style={styles.deleteText}>✕</Text>
           </TouchableOpacity>
         )}
