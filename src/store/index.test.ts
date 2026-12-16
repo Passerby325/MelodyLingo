@@ -121,6 +121,21 @@ describe('app store persistence', () => {
     });
   });
 
+  it('corrects only the selected song gap, atomically and without changing the gloss', async () => {
+    const api = useAppStore.getState();
+    const item = { ...vocabulary[0], sentence: '人们产生共鸣', replaceWord: '共鸣' };
+    await api.importSongVocabulary(song, [item]);
+    await api.importSongVocabulary({ ...song, id: 'song-2' }, [item]);
+    const id = useAppStore.getState().sources[1].id;
+    await expect(api.updateLyricSpan(id, '并不存在')).rejects.toThrow();
+    storage.setItem.mockRejectedValueOnce(new Error('disk full'));
+    await expect(api.updateLyricSpan(id, '产生共鸣')).rejects.toThrow('disk full');
+    expect(useAppStore.getState().sources[1].replaceWord).toBe('共鸣');
+    await api.updateLyricSpan(id, '产生共鸣');
+    expect(useAppStore.getState().sources.map((s) => s.replaceWord)).toEqual(['共鸣', '产生共鸣']);
+    expect(useAppStore.getState().words[0].meaning).toBe('共鸣');
+  });
+
   it('does not publish an imported song when the library write fails', async () => {
     const writeError = new Error('disk full');
     storage.setItem.mockRejectedValueOnce(writeError);

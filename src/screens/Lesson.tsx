@@ -4,7 +4,7 @@ import { ArrowLeft, ArrowRight, CirclePlay } from '../ui/icons';
 import { C } from '../constants';
 import { Props } from '../navigation/types';
 import { sampleFor, preview, wordsFor } from '../domain/catalog';
-import { buildSession } from '../domain/session';
+import { prepareArena } from '../domain/arena';
 import { resolveSourceSongId } from '../domain/library';
 import { Page } from '../ui/Page';
 import { Btn, Cover, useLayout, Link, Notice, Panel, Pill, s, Say, T, useFeedback } from '../ui/kit';
@@ -48,13 +48,12 @@ export function Lesson({ navigation: nav, route }: Props<'Lesson'>) {
       if (demo)
         await data.importSongVocabulary({ ...sample.song, createdAt: Date.now() }, sample.vocabulary);
       const ids = new Set(cards.map((item) => item.word.id));
-      const questions = buildSession(
-        shown,
-        pool,
-        [id],
-        pool.length >= 4 ? '4choice' : 'fill',
-        pool.length,
-      ).filter((q) => ids.has(q.word.id));
+      const arena = prepareArena(shown, pool.filter((w) => ids.has(w.id)), [id], data.blacklist);
+      if (arena.words.length !== ids.size) {
+        nav.replace('Arena', { songId: id, ids: [...ids] });
+        return;
+      }
+      const questions = arena.build(arena.canChoose ? '4choice' : 'fill', ids.size);
       nav.replace('Session', { questions, ai: false, fresh: false });
     } catch {
       toast('保存失败，请检查可用存储空间。');

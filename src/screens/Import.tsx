@@ -11,6 +11,7 @@ import {
   partitionVocabularyByTranslation,
 } from '../domain/importPipeline';
 import { bindWord, lines, manualWord } from '../domain/draft';
+import { blankLyric, lyricSpan } from '../domain/arena';
 import { translateLyrics, extractVocabularyFromTranslation } from '../services/gemini';
 import { uid, useAppStore } from '../store';
 import { ExtractedVocabulary } from '../types';
@@ -45,6 +46,7 @@ export function ImportScreen({ navigation: nav }: Props<'Import'>) {
   const [word, type] = useState('');
   const [meaning, define] = useState('');
   const [level, setLevel] = useState('B2');
+  const [editing, edit] = useState('');
   const [busy, setBusy] = useState('');
   const [error, fail] = useState('');
   const [entryError, warn] = useState('');
@@ -227,31 +229,54 @@ export function ImportScreen({ navigation: nav }: Props<'Import'>) {
                 }
               />
             )}
-            {words.map((w, i) => (
-              <View
-                key={w.word}
-                style={[s.row, { borderBottomWidth: 1, borderColor: C.line, paddingBottom: 12 }]}
-              >
-                <View style={[s.flex, { gap: 6 }]}>
-                  <View style={s.wrap}>
-                    <T style={[s.heading, part.invalidWords.includes(w) && { color: C.red }]}>
-                      {w.word}
-                    </T>
-                    <Pill text={w.level} bg={C.lilac} />
+            {words.map((w, i) => {
+              const draft = bindWord(w, zh, en);
+              const line = draft?.sentence || '';
+              const span = lyricSpan(line, w.replaceWord, w.meaning);
+              const adjusting = editing === w.word;
+              return (
+                <View key={w.word} style={{ borderBottomWidth: 1, borderColor: C.line, paddingBottom: 12, gap: 6 }}>
+                  <View style={s.row}>
+                    <View style={[s.flex, { gap: 6 }]}>
+                      <View style={s.wrap}>
+                        <T style={[s.heading, part.invalidWords.includes(w) && { color: C.red }]}>
+                          {w.word}
+                        </T>
+                        <Pill text={w.level} bg={C.lilac} />
+                      </View>
+                      <T>{w.meaning}</T>
+                      <T style={s.muted}>{draft?.sentenceEn || '译文已变更'}</T>
+                    </View>
+                    <IconBtn
+                      label={'移除 ' + w.word}
+                      icon={X}
+                      onPress={() => {
+                        setWords(words.filter((_, j) => j !== i));
+                        warn('');
+                      }}
+                    />
                   </View>
-                  <T>{w.meaning}</T>
-                  <T style={s.muted}>{bindWord(w, zh, en)?.sentenceEn || '译文已变更'}</T>
+                  {!!line && (
+                    <>
+                      <View style={s.between}>
+                        <T style={s.flex}>{span ? blankLyric(line, span) : line}</T>
+                        <Link text={adjusting ? '收起' : '调整挖空'} onPress={() => edit(adjusting ? '' : w.word)} />
+                      </View>
+                      {adjusting && (
+                        <Field
+                          label={'中文原词 · ' + w.word}
+                          placeholder="填入歌词里的原字词"
+                          value={w.replaceWord}
+                          editable={!busy}
+                          onChangeText={(v) => setWords(words.map((item, j) => i === j ? { ...item, replaceWord: v } : item))}
+                        />
+                      )}
+                      {!span && <T style={s.muted}>未匹配到原词，可保存到单词本，但擂台会跳过此词。</T>}
+                    </>
+                  )}
                 </View>
-                <IconBtn
-                  label={'移除 ' + w.word}
-                  icon={X}
-                  onPress={() => {
-                    setWords(words.filter((_, j) => j !== i));
-                    warn('');
-                  }}
-                />
-              </View>
-            ))}
+              );
+            })}
             <T style={s.bold}>手动加词</T>
             <View style={compact ? s.group : s.row}>
               <Field
@@ -367,7 +392,10 @@ export function ImportScreen({ navigation: nav }: Props<'Import'>) {
             {!!busy && <Btn kind="paper" label="取消处理" onPress={cancel} />}
           </Panel>
           {!busy && (
-            <Link text="从精选曲目开始" onPress={() => nav.push('Library', { tab: '精选曲目' })} />
+            <View style={s.wrap}>
+              <Link text="从精选曲目开始" onPress={() => nav.push('Library', { tab: '精选曲目' })} />
+              <Link text="导入记录" onPress={() => nav.push('Library', { tab: '我的曲库' })} />
+            </View>
           )}
         </>
       )}

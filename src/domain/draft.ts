@@ -11,14 +11,21 @@ export const lines = (lyrics: string) =>
 export function bindWord(item: ExtractedVocabulary, lyrics: string, translation: string) {
   const zh = lines(lyrics),
     en = lines(translation);
-  let index = en.findIndex(
-    (text, i) =>
-      appearsAsWholeEnglishWord(item.word, text) &&
-      (text === item.sentenceEn || zh[i] === item.sentence),
-  );
-  if (index < 0) index = en.findIndex((t) => appearsAsWholeEnglishWord(item.word, t));
-  if (index < 0) return null;
   const aligned = zh.length === en.length;
+  const matches = en.flatMap((text, i) => (appearsAsWholeEnglishWord(item.word, text) ? [i] : []));
+  if (!matches.length) return null;
+  // Repeated translations are common in choruses; don't let an earlier English
+  // duplicate steal the Chinese line supplied by the extractor.
+  const index =
+    (aligned && item.sentence
+      ? matches.find((i) => zh[i] === item.sentence && en[i] === item.sentenceEn) ??
+        matches.find((i) => zh[i] === item.sentence)
+      : undefined) ??
+    matches.find((i) => en[i] === item.sentenceEn) ??
+    (aligned && item.replaceWord
+      ? matches.find((i) => zh[i].includes(item.replaceWord.trim()))
+      : undefined) ??
+    matches[0];
   const sentence = aligned ? zh[index] : item.sentence || zh[index] || '';
   return {
     ...item,

@@ -3,11 +3,12 @@ import { Image, Platform, View } from 'react-native';
 import { CirclePlay, Settings, SlidersHorizontal, Disc3, Sparkles } from '../ui/icons';
 import { Fold } from '../ui/Fold';
 import { PracticeMode, getPracticeAvailability } from '../domain/practice';
-import { buildSession, hasTranslations, modes } from '../domain/session';
+import { buildSession, choiceBank, hasTranslations, modes } from '../domain/session';
 import { catalog, latest, preview, sampleFor, wordsFor } from '../domain/catalog';
 import { resolveAIProvider, getAIProviderCapability } from '../domain/aiProvider';
 import { useAppStore } from '../store';
-import { Props } from '../navigation/types';
+import { Props, useNav } from '../navigation/types';
+import { prepareArena } from '../domain/arena';
 import { art, C } from '../constants';
 import {
   Btn,
@@ -27,7 +28,12 @@ import {
 import { SongRow } from '../ui/SongRow';
 import { Page } from '../ui/Page';
 
-export function Practice({ route, navigation: nav }: Props<'Practice'>) {
+// The two routes share filters and counts, not their question sources.
+// Arena always uses saved lyrics. Only Practice can opt into new examples.
+export function Practice({ route }: Props<'Practice'> | Props<'Arena'>) {
+  const nav = useNav();
+  const arena = route.name === 'Arena';
+  const customize = route.name === 'Practice' && route.params?.customize;
   const state = useAppStore();
   const { toast } = useFeedback();
   const { compact } = useLayout();
@@ -38,9 +44,12 @@ export function Practice({ route, navigation: nav }: Props<'Practice'>) {
       ? wordsFor(state, [songId]).length
       : state.words.length || 8);
   const [mode, setMode] = useState<PracticeMode>(
-    route.params?.mode || (initial < 4 ? 'fill' : '4choice'),
+    route.params?.mode || (!arena && initial < 4 ? 'fill' : '4choice'),
   );
-  const [range, setRange] = useState('全部');
+  const [range, setRange] = useState(() =>
+    arena && !ids && wordsFor(state, songId ? [songId] : []).some((w) => !w.isMastered)
+      ? '学习中' : '全部',
+  );
   const [count, setCount] = useState('5');
   const [custom, setCustom] = useState('');
   const [songs, setSongs] = useState<string[]>(songId ? [songId] : []);
@@ -57,21 +66,27 @@ export function Practice({ route, navigation: nav }: Props<'Practice'>) {
   );
   const [aiMode, change] = useState('歌词原句');
   const [busy, lock] = useState(false);
-  const [judge, setJudge] = useState('AI 评分');
+  const [judge, setJudge] = useState(arena ? '本地核对' : 'AI 评分');
   const aiReady =
     !!resolveAIProvider(state.settings).apiKey &&
     getAIProviderCapability(state.settings.apiProvider, Platform.OS).supported;
-  const fresh = aiReady && aiMode === 'AI 新句';
+  const fresh = !arena && aiReady && aiMode === 'AI 新句';
   const demo =
     (!state.words.length && !ids && !songId) || (songId && !state.songs.some((s) => s.id === songId));
   const sample = demo ? sampleFor(example, state.blacklist) : undefined;
   const data = sample ? preview(state, example, state.blacklist) : state;
   const selectedSongs = sample ? [example] : songs;
-  const pool = wordsFor(data, selectedSongs).filter(
+  const candidates = wordsFor(data, selectedSongs).filter(
     (w) => (!ids || ids.includes(w.id)) && (range === '全部' || w.isMastered === (range === '已掌握')),
   );
+  const original = arena ? prepareArena(data, candidates, selectedSongs, state.blacklist) : undefined;
+  const pool = original?.words || candidates;
+  const skipped = candidates.length - pool.length;
   const size = Math.min(Number(count === '自定' ? custom : count), pool.length);
-  const ready = getPracticeAvailability(mode, pool.length).canStart;
+  const choices = original?.choices || (fresh ? choiceBank(pool, data.words, state.blacklist) : undefined);
+  const ready = choices && mode === '4choice'
+    ? !!pool.length && choices.canChoose
+    : getPracticeAvailability(mode, pool.length).canStart;
   const translate = mode === 'translate';
   const canTranslate = fresh || !translate || hasTranslations(data, pool, selectedSongs);
   const start = async () => {
@@ -80,8 +95,11 @@ export function Practice({ route, navigation: nav }: Props<'Practice'>) {
     try {
       if (sample)
         await state.importSongVocabulary({ ...sample.song, createdAt: Date.now() }, sample.vocabulary);
-      const questions = buildSession(data, pool, selectedSongs, mode, size);
-      nav.push('Session', { questions, ai: aiReady && (fresh || judge === 'AI 评分'), fresh });
+      const questions = original && mode !== 'translate'
+        ? original.build(mode, size)
+        : buildSession(data, pool, selectedSongs, mode, size, choices);
+      const ai = aiReady && (fresh || (mode !== '4choice' && judge === 'AI 评分'));
+      nav.push('Session', { questions, ai, fresh });
     } catch {
       toast('曲库保存失败，请检查可用存储空间。');
     } finally {
@@ -107,7 +125,7 @@ export function Practice({ route, navigation: nav }: Props<'Practice'>) {
       : 'AI 评分';
   const startButton = (
     <Btn
-      label={sample ? '加入曲库并练习' : '开始练习'}
+      label={arena ? (sample ? '加入曲库并挑战' : '开始挑战') : sample ? '加入曲库并练习' : '开始练习'}
       icon={CirclePlay}
       onPress={start}
       disabled={!size || !ready || !canTranslate}
@@ -115,9 +133,15 @@ export function Practice({ route, navigation: nav }: Props<'Practice'>) {
     />
   );
   return (
-    <Page title="练习室" active="Practice" narrow back={songId || ids ? () => nav.goBack() : undefined}>
+    <Page
+      title={arena ? '原词擂台' : '练习室'}
+      active={arena ? undefined : 'Practice'}
+      narrow
+      back={arena || songId || ids ? () => nav.goBack() : undefined}
+    >
+      {arena && <T>猜歌词：对照中文原句和英文译文，补出两处空格对应的英文词。</T>}
       <View style={[s.row, { gap: compact ? 8 : 16 }]}>
-        {modes.map((m, i) => (
+        {modes.filter((m) => !arena || m.key !== 'translate').map((m, i) => (
           <Tap
             key={m.key}
             accessibilityLabel={m.name}
@@ -154,7 +178,13 @@ export function Practice({ route, navigation: nav }: Props<'Practice'>) {
           <T style={[s.mono, { fontSize: 21 }]}>{size || 0} 题</T>
         </View>
         {sample && <T style={s.muted}>练习时将保存这首歌和 {pool.length} 个词。</T>}
-        {!ready && (
+        {!!skipped && (
+          <Notice text={skipped + ' 个词暂时无法定位原文，已跳过。可在单词本核对歌词出处，或改用练习室。'} />
+        )}
+        {choices?.borrowed && mode === '4choice' && !!pool.length && (
+          <T style={s.muted}>范围内不足四词，仅借用本地词库或精选词作其他选项，不计入学习进度。</T>
+        )}
+        {!ready && (!skipped || !!pool.length) && (
           <Notice
             text={
               !pool.length
@@ -176,7 +206,7 @@ export function Practice({ route, navigation: nav }: Props<'Practice'>) {
           title="练习范围"
           icon={Disc3}
           subtitle={source}
-          initial={!!route.params?.customize || !pool.length}
+          initial={!!customize || !pool.length}
         >
           {sample ? (
             <>
@@ -238,7 +268,7 @@ export function Practice({ route, navigation: nav }: Props<'Practice'>) {
           title="题量"
           subtitle={count === '自定' ? '自定 ' + custom + ' 题' : count + ' 题'}
           icon={SlidersHorizontal}
-          initial={!!route.params?.customize}
+          initial={!!customize}
         >
           <Choices items={['5', '10', '15', '20', '自定']} value={count} set={setCount} />
           {count === '自定' && (
@@ -252,40 +282,69 @@ export function Practice({ route, navigation: nav }: Props<'Practice'>) {
           )}
           <T style={s.muted}>本轮 {size || 0} 题，每个单词只出现一次。</T>
         </Fold>
-        <View style={s.line} />
-        <Fold
-          title="出题与评分"
-          icon={Sparkles}
-          subtitle={(fresh ? '新例句' : '歌词原句') + ' · ' + info}
-        >
-          {aiReady ? (
-            <>
-              <Choices value={aiMode} set={change} items={['歌词原句', 'AI 新句']} />
-              {!fresh && mode !== '4choice' && (
-                <Choices value={judge} set={setJudge} items={['AI 评分', '本地核对']} />
+        {arena && mode === 'fill' && (
+          <>
+            <View style={s.line} />
+            <Fold title="拼写评分" icon={Sparkles} subtitle={info}>
+              {aiReady ? (
+                <>
+                  <Choices value={judge} set={setJudge} items={['本地核对', 'AI 评分']} />
+                  <T style={s.muted}>AI 评分只在拼写不同时发送原题和作答，不生成新句。</T>
+                </>
+              ) : (
+                <Link text="设置 AI 评分" icon={Settings} onPress={() => nav.push('Settings', { ai: true })} />
               )}
-              <T style={s.muted}>
-                {fresh
-                  ? '将向所选 AI 发送目标词和释义，逐题生成新例句。'
-                  : mode === '4choice'
-                    ? '使用已保存的例句，本地核对。'
-                    : judge === 'AI 评分'
-                      ? '答案与参考不同，才发送题目和答案给 AI 评分。'
-                      : '仅与本地参考答案比对。'}
-              </T>
-            </>
-          ) : (
-            <View style={s.group}>
-              <T style={s.muted}>
-                {translate
-                  ? '本地核对只接受参考译文，忽略大小写及标点。开启 AI 可判断其他译法。'
-                  : '使用歌词或已保存的例句进行离线练习。配置 AI 可生成新例句。'}
-              </T>
-              <Link text="设置 AI" icon={Settings} onPress={() => nav.push('Settings', { ai: true })} />
-            </View>
-          )}
-        </Fold>
+            </Fold>
+          </>
+        )}
+        {!arena && (
+          <>
+            <View style={s.line} />
+            <Fold
+              title="出题与评分"
+              icon={Sparkles}
+              initial={!!ids}
+              subtitle={(fresh ? '新例句' : '歌词原句') + ' · ' + info + (!fresh ? ' · 可选 AI 新句' : '')}
+            >
+              {aiReady ? (
+                <>
+                  <Choices value={aiMode} set={change} items={['歌词原句', 'AI 新句']} />
+                  {!fresh && mode !== '4choice' && (
+                    <Choices value={judge} set={setJudge} items={['AI 评分', '本地核对']} />
+                  )}
+                  <T style={s.muted}>
+                    {fresh
+                      ? '将向所选 AI 发送目标词和释义，逐题生成新例句。'
+                      : mode === '4choice'
+                        ? '使用已保存的例句，本地核对。'
+                        : judge === 'AI 评分'
+                          ? '答案与参考不同，才发送题目和答案给 AI 评分。'
+                          : '仅与本地参考答案比对。'}
+                  </T>
+                </>
+              ) : (
+                <View style={s.group}>
+                  <T style={s.muted}>
+                    {translate
+                      ? '本地核对只接受参考译文，忽略大小写及标点。开启 AI 可判断其他译法。'
+                      : '使用歌词或已保存的例句进行离线练习。配置 AI 可生成新例句。'}
+                  </T>
+                  <Link text="设置 AI" icon={Settings} onPress={() => nav.push('Settings', { ai: true })} />
+                </View>
+              )}
+            </Fold>
+          </>
+        )}
       </Panel>
+      {arena ? (
+        <View style={s.wrap}>
+          <Link text="查看错题" onPress={() => nav.push('Review')} />
+          <Link text="查看曲库" onPress={() => nav.push('Library')} />
+          <Link text="去练习室" onPress={() => nav.push('Practice', { songId, ids })} />
+        </View>
+      ) : (
+        <Link text="去原词擂台猜歌词" onPress={() => nav.push('Arena', { songId, ids })} />
+      )}
     </Page>
   );
 }

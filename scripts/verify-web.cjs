@@ -78,13 +78,21 @@ async function run(browser, flow) {
         await tap('加入曲库并练习');
         await must('1 / 3');
         await capture('mcq');
-        const lines = { 海岸: 'coast', 微风: 'breeze', 地平线: 'horizon' };
+        const lines = {
+          '列车沿着____向南开': ['coast', '海岸', 'The train heads south along the ____.'],
+          '____翻开了我的书': ['breeze', '微风', 'A ____ turns the pages of my book.'],
+          '____托起一轮橘色的太阳': ['horizon', '地平线', 'The ____ holds an orange sun.'],
+        };
         let missed;
         for (let i = 1; i <= 3; i++) {
           await must(i + ' / 3');
           const body = await show();
-          const word = lines[Object.keys(lines).find((k) => body.includes(k))];
-          assert.ok(word);
+          const prompt = Object.keys(lines).find((k) => body.includes(k));
+          assert.ok(prompt, 'expect a Chinese lyric gap');
+          const [word, chinese, english] = lines[prompt];
+          await must(english);
+          assert.equal(body.includes(prompt.replace('____', chinese)), false);
+          assert.equal(await page.getByRole('button', { name: /^[a-z]+$/ }).count(), 4);
           if (i === 1) {
             missed = word;
             await page
@@ -107,6 +115,7 @@ async function run(browser, flow) {
             await tap(word);
             await must('答对了！');
           }
+          await must(prompt.replace('____', chinese));
           await tap(i === 3 ? '查看结果' : '下一题');
         }
         await must('2 / 3');
@@ -236,6 +245,10 @@ async function run(browser, flow) {
         await must('学习单词 · 1');
         await add('breeze', '海风');
         await must('学习单词 · 2');
+        await contains('未匹配到原词');
+        await by('调整挖空').last().click();
+        await input('中文原词 · breeze', '微风');
+        await must('____从海上吹来');
         await input('英文译文', 'Starlight falls into my palm.\nA wind blows in from the sea.');
         await contains('译文中找不到 breeze');
         await tap('保存到曲库');
@@ -251,6 +264,8 @@ async function run(browser, flow) {
         let snap = await read();
         assert.equal(snap.library.words.length, 8);
         assert.equal(snap.library.sources.length, 9);
+        assert.equal(snap.library.sources.at(-1).replaceWord, '微风');
+        assert.equal(snap.library.sources.at(-1).lyricTranslated, '海风');
         assert.equal(snap.library.songs.length, 2);
         await tap('Starlight');
         await tap('标为已掌握');
@@ -435,8 +450,18 @@ async function run(browser, flow) {
         await capture('extracted');
         await tap('保存到曲库');
         await must('歌曲详情');
-        await tap('练习这首歌');
-        await tap('出题与评分');
+        await tap('原词擂台');
+        await tap('开始挑战');
+        await must('最后的音符久久____');
+        await must('The last notes ____.');
+        assert.equal(await page.getByRole('button', { name: /^[a-z]+$/ }).count(), 4);
+        await capture('imported-arena');
+        await tap('linger');
+        await must('最后的音符久久停留');
+        await must('答对了！');
+        await tap('查看结果');
+        await tap('去练习室');
+        assert.deepEqual(calls, ['connect', 'translate', 'extract']);
         await tap('AI 新句');
         failNext = true;
         await tap('开始练习');
@@ -448,6 +473,28 @@ async function run(browser, flow) {
         await must('82/100');
         await tap('查看结果');
         await must('全部答对！');
+        await tap('回到首页');
+        await tap('原词擂台');
+        await tap('歌词填空');
+        await tap('拼写评分');
+        await tap('AI 评分');
+        await tap('开始挑战');
+        await must('最后的音符久久____');
+        await tap('提示');
+        await must('中文原词 · 停留');
+        await input('输入缺失的英文单词', 'lingr');
+        await tap('提交答案');
+        await must('82/100');
+        await tap('查看结果');
+        await tap('去练习室');
+        await tap('四选一');
+        await tap('AI 新句');
+        await tap('开始练习');
+        await must('The final sounds ____ at sunset.');
+        assert.equal(await page.getByRole('button', { name: /^[a-z]+$/ }).count(), 4);
+        await tap('linger');
+        await must('答对了！');
+        await tap('查看结果');
         await tap('回到首页');
         await tab('练习');
         await tap('中译英');
@@ -476,6 +523,8 @@ async function run(browser, flow) {
           'retryable',
           'sentence',
           'grade',
+          'grade',
+          'sentence',
           'chinese',
           'evaluate',
         ]);
@@ -540,6 +589,7 @@ async function run(browser, flow) {
 (async () => {
   const browser = await chromium.launch({
     channel: process.env.PLAYWRIGHT_CHANNEL || undefined,
+    executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH || undefined,
     headless: true,
   });
   try {

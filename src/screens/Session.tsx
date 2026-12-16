@@ -24,6 +24,7 @@ import {
 } from '../domain/practice';
 import { Btn, Field, useLayout, Notice, Panel, Pill, s, Say, T, Tap, useFeedback } from '../ui/kit';
 import { Page } from '../ui/Page';
+import { arenaText } from '../domain/arena';
 
 export function Session({ navigation: nav, route }: Props<'Session'>) {
   const { questions, ai, fresh } = route.params;
@@ -164,6 +165,9 @@ export function Session({ navigation: nav, route }: Props<'Session'>) {
               onPress={() => nav.replace('Session', { questions: failed, ai, fresh: false })}
             />
           )}
+          {base.lyric && !base.reviewId && (
+            <T style={s.muted}>去练习室复习本轮单词，也可以选择 AI 新句。</T>
+          )}
           <View style={s.wrap}>
             {!base.reviewId && (
               <Btn
@@ -171,6 +175,13 @@ export function Session({ navigation: nav, route }: Props<'Session'>) {
                 kind="paper"
                 icon={RotateCcw}
                 onPress={() => nav.replace('Session', { questions: shuffle(questions), ai, fresh })}
+              />
+            )}
+            {base.lyric && !base.reviewId && (
+              <Btn
+                label="去练习室"
+                kind="paper"
+                onPress={() => nav.replace('Practice', { ids: questions.map((q) => q.word.id) })}
               />
             )}
             <Btn label="回到首页" kind={failed.length ? 'paper' : 'main'} onPress={home} />
@@ -193,7 +204,7 @@ export function Session({ navigation: nav, route }: Props<'Session'>) {
     );
   return (
     <Page
-      title={q.reviewId ? '错题重练' : type.name}
+      title={q.reviewId ? '错题重练' : q.lyric ? '原词擂台' : type.name}
       focus
       narrow
       back={() => nav.goBack()}
@@ -255,28 +266,48 @@ export function Session({ navigation: nav, route }: Props<'Session'>) {
           <Panel style={{ gap: 18 }}>
             <View style={s.between}>
               <T style={[s.muted, s.flex]} numberOfLines={1}>
-                {q.title}
+                {q.lyric && !result ? arenaText(q.title, q.lyric.span, q.word.word) : q.title}
               </T>
               <Pill text={type.name} bg={C.lilac} />
             </View>
-            <T style={{ fontSize: compact ? 21 : 26, fontWeight: '800', lineHeight: compact ? 32 : 39 }}>
-              {translation ? (
-                q.zh
-              ) : result ? (
-                <WordInLine word={q.word.word} line={q.en || q.word.word} />
-              ) : (
-                masked(q.en, q.word.word)
-              )}
-            </T>
-            <T style={{ color: C.muted, fontSize: 16, lineHeight: 24 }}>
-              {translation
-                ? result
-                  ? '你的译文 · ' + value
-                  : ai
-                    ? '将上句译为英文。'
-                    : '按参考译文默写，忽略标点和大小写。'
-                : q.zh}
-            </T>
+            {q.lyric ? (
+              <View style={{ gap: 8 }}>
+                {!!q.lyric.before && <T numberOfLines={1} style={s.muted}>{q.lyric.before}</T>}
+                <T style={{ fontSize: compact ? 22 : 28, fontWeight: '800', lineHeight: compact ? 33 : 41 }}>
+                  {result ? q.zh : arenaText(q.zh, q.lyric.span, q.word.word)}
+                </T>
+                {!!q.lyric.after && <T numberOfLines={1} style={s.muted}>{q.lyric.after}</T>}
+                <View style={s.line} />
+                <T style={{ fontSize: compact ? 17 : 21, lineHeight: compact ? 25 : 31 }}>
+                  {result ? (
+                    <WordInLine word={q.word.word} line={q.en} />
+                  ) : (
+                    masked(q.en, q.word.word)
+                  )}
+                </T>
+              </View>
+            ) : (
+              <>
+                <T style={{ fontSize: compact ? 21 : 26, fontWeight: '800', lineHeight: compact ? 32 : 39 }}>
+                  {translation ? (
+                    q.zh
+                  ) : result ? (
+                    <WordInLine word={q.word.word} line={q.en || q.word.word} />
+                  ) : (
+                    masked(q.en, q.word.word)
+                  )}
+                </T>
+                <T style={{ color: C.muted, fontSize: 16, lineHeight: 24 }}>
+                  {translation
+                    ? result
+                      ? '你的译文 · ' + value
+                      : ai
+                        ? '将上句译为英文。'
+                        : '按参考译文默写，忽略标点和大小写。'
+                    : q.zh}
+                </T>
+              </>
+            )}
             {choice
               ? !result &&
                 options.map((option, index) => {
@@ -321,7 +352,7 @@ export function Session({ navigation: nav, route }: Props<'Session'>) {
               <View style={s.group}>
                 {hint > 0 && (
                   <T style={{ lineHeight: 23 }}>
-                    词义 · {q.word.meaning}
+                    {q.lyric ? '中文原词 · ' + q.lyric.span : '词义 · ' + q.word.meaning}
                     {hint > 1 ? '\n首字母 · ' + q.word.word[0].toUpperCase() : ''}
                     {hint > 2 ? '\n' + (q.en || q.word.word) : ''}
                   </T>

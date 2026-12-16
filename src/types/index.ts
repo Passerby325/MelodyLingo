@@ -68,6 +68,7 @@ export interface WrongAnswer {
   feedback: string;
   songTitle: string;
   createdAt: number;
+  replaceWord?: string;
   errorType: '4choice' | 'fill' | 'translate';
 }
 

@@ -35,6 +35,7 @@ export function AppNavigator() {
         <Stack.Screen name="Song" component={SongScreen} />
         <Stack.Screen name="Words" component={Words} />
         <Stack.Screen name="Word" component={WordScreen} />
+        <Stack.Screen name="Arena" component={Practice} />
         <Stack.Screen name="Practice" component={Practice} />
         <Stack.Screen name="Session" component={Session} />
         <Stack.Screen name="Review" component={Review} />

@@ -130,6 +130,7 @@ export function parseBackup(raw: string): LearningData | null {
             'songTitle',
             'errorType',
           ]) &&
+          optional(m, 'replaceWord') &&
           ['fill', 'translate', '4choice'].includes(String(m.errorType)) &&
           typeof m.score === 'number' &&
           m.score >= 0 &&
@@ -199,6 +200,7 @@ export function parseBackup(raw: string): LearningData | null {
           'songTitle',
           'createdAt',
           'errorType',
+          'replaceWord',
         ]),
       ),
       stats: recount(pick(stats, ['streakDays', 'lastPracticeDate', 'daily', 'lastSongId']), words),

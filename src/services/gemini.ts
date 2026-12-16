@@ -172,6 +172,7 @@ IMPORTANT RULES:
 3. Keep the translation natural and faithful to the original meaning
 4. Do not translate word by word - translate the meaning of the whole sentence
 5. Ensure GRAMMAR is CORRECT
+6. Return exactly one English line for every non-empty original line, in order. No labels, notes or numbering.
 
 Lyrics:
 ${lyrics}
