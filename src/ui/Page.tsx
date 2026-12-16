@@ -239,7 +239,7 @@ export function Page({
                   )}
                 </View>
                 {right}
-                {root && !desktop && (
+                {root && !desktop && active !== 'Home' && (
                   <IconBtn icon={Settings} label="设置" onPress={() => nav.push('Settings')} />
                 )}
               </View>

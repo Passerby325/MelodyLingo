@@ -7,6 +7,7 @@ export type Routes = {
   Home: undefined;
   Library: { tab?: '我的曲库' | '精选曲目' } | undefined;
   Words: { songId?: string } | undefined;
+  Arena: { mode?: '4choice' | 'fill'; songId?: string; ids?: string[] } | undefined;
   Practice: { mode?: PracticeMode; songId?: string; ids?: string[]; customize?: boolean } | undefined;
   Review: undefined;
   Settings: { ai?: boolean } | undefined;

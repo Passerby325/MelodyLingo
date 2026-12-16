@@ -217,18 +217,23 @@ export function SongScreen({ route, navigation: nav }: Props<'Song'>) {
             <Btn label="加入曲库" onPress={save} icon={Plus} busy={busy} kind="paper" style={s.flex} />
           )}
           <Btn
-            label={demo ? '去练习' : '练习这首歌'}
+            label="原词擂台"
             icon={CirclePlay}
             disabled={!words.length || busy}
             style={[s.flex, { flexGrow: 1.45 }]}
-            onPress={() => nav.push('Practice', { songId: id })}
+            onPress={() => nav.push('Arena', { songId: id })}
           />
           {!demo && !!words.length && (
             <Link text="查看单词" icon={BookOpen} onPress={() => nav.push('Words', { songId: id })} />
           )}
         </View>
       </Panel>
-      {!!words.length && <Link text="逐句学单词" onPress={() => nav.push('Lesson', { id })} />}
+      {!!words.length && (
+        <View style={s.between}>
+          <Link text="逐句学单词" onPress={() => nav.push('Lesson', { id })} />
+          <Link text={demo ? '去练习' : '练习这首歌'} onPress={() => nav.push('Practice', { songId: id })} />
+        </View>
+      )}
       {!words.length && (
         <Notice text={demo ? '此曲目的词已全部排除，可在设置中调整。' : '这首歌没有可练习的单词。'} />
       )}

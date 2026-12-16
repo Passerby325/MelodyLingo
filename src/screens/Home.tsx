@@ -1,14 +1,18 @@
 import React from 'react';
 import { Image, View } from 'react-native';
-import { AudioLines, CalendarDays, ChevronRight, Play, SlidersHorizontal, Check } from '../ui/icons';
+import {
+  AudioLines, BookOpen, CalendarDays, ChevronRight, CirclePlay, Play, Plus,
+  Settings, SlidersHorizontal, Check,
+} from '../ui/icons';
 import { art, C } from '../constants';
 import { Props } from '../navigation/types';
 import { useAppStore } from '../store';
 import { catalog, latest, sampleFor, wordsFor } from '../domain/catalog';
 import { currentStreak, dayKey } from '../domain/activity';
-import { buildSession, modes } from '../domain/session';
+import { modes } from '../domain/session';
+import { prepareArena } from '../domain/arena';
 import { useLayout, s, T, Tap, Link, Section, Panel } from '../ui/kit';
-import { Page, AddSong } from '../ui/Page';
+import { Page } from '../ui/Page';
 import { SongRow } from '../ui/SongRow';
 
 function Progress() {
@@ -116,13 +120,9 @@ export function Home({ navigation: nav }: Props<'Home'>) {
     if (!resume)
       return sample ? nav.push('Lesson', { id: feature.id, intro: true }) : nav.push('Import');
     if (!pool.length) return nav.push('Song', { id: feature.id });
-    const questions = buildSession(
-      state,
-      round,
-      [feature.id],
-      round.length >= 4 ? '4choice' : 'fill',
-      5,
-    );
+    const arena = prepareArena(state, round, [feature.id], state.blacklist);
+    if (!arena.words.length) return nav.push('Arena', { songId: feature.id });
+    const questions = arena.build(arena.canChoose ? '4choice' : 'fill', 5);
     nav.push('Session', { questions, ai: false, fresh: false });
   };
   const height = big
@@ -133,15 +133,12 @@ export function Home({ navigation: nav }: Props<'Home'>) {
       title="学习首页"
       active="Home"
       right={
-        <View style={[s.row, { gap: 24 }]}>
-          {desktop && streak > 0 && (
-            <View style={[s.row, { gap: 4 }]}>
-              <Image source={art.fire} style={{ height: 31, width: 31, marginTop: 6 }} />
-              <T style={s.bold}>连续学习 {streak} 天</T>
-            </View>
-          )}
-          <AddSong secondary />
-        </View>
+        desktop && streak > 0 && (
+          <View style={[s.row, { gap: 4 }]}>
+            <Image source={art.fire} style={{ height: 31, width: 31, marginTop: 6 }} />
+            <T style={s.bold}>连续学习 {streak} 天</T>
+          </View>
+        )
       }
     >
       <View
@@ -234,6 +231,33 @@ export function Home({ navigation: nav }: Props<'Home'>) {
           <T style={{ fontSize: big ? 18 : 16, color: C.white, fontWeight: '800' }}>{cta}</T>
         </Tap>
       </View>
+      <View style={[s.row, s.panel, { gap: 0, paddingVertical: 7, borderColor: C.darkLine }]}>
+        {([
+          ['导入歌曲', '导入', Plus, () => nav.push('Import')],
+          ['原词擂台', '擂台', CirclePlay, () => nav.push('Arena')],
+          ['单词库', '词库', BookOpen, () => nav.push('Words')],
+          ['设置', '设置', Settings, () => nav.push('Settings')],
+        ] as const).map(([label, short, Icon, go], i) => (
+          <Tap
+            key={label}
+            accessibilityLabel={label}
+            onPress={go}
+            style={[
+              s.flex, s.center,
+              {
+                flexDirection: compact ? 'column' : 'row',
+                minHeight: compact ? 50 : 44,
+                gap: compact ? 4 : 10,
+                borderLeftWidth: i ? 1 : 0,
+                borderColor: C.line,
+              },
+            ]}
+          >
+            <Icon color={C.ink} size={20} />
+            <T style={[s.bold, { fontSize: compact ? 14 : 16 }]}>{tiny ? short : label}</T>
+          </Tap>
+        ))}
+      </View>
       <View style={{ gap: 12 }}>
         <Section
           title="快速练习"
@@ -250,7 +274,10 @@ export function Home({ navigation: nav }: Props<'Home'>) {
             <Tap
               key={m.key}
               accessibilityLabel={m.name}
-              onPress={() => nav.push('Practice', { mode: m.key })}
+              onPress={() => m.key === 'translate'
+                ? nav.push('Practice', { mode: m.key })
+                : nav.push('Arena', { mode: m.key })
+              }
               style={[
                 s.flex,
                 s.panel,

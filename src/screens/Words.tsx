@@ -12,6 +12,8 @@ import {
 import { Props } from '../navigation/types';
 import { C } from '../constants';
 import { filterWords, wordsFor } from '../domain/catalog';
+import { blankLyric, lyricSpan } from '../domain/arena';
+import type { Source } from '../types';
 import { useAppStore } from '../store';
 import { Page } from '../ui/Page';
 import {
@@ -28,6 +30,8 @@ import {
   Section,
   T,
   Tap,
+  Link,
+  Field,
   Tick,
   useFeedback,
 } from '../ui/kit';
@@ -160,6 +164,12 @@ export function Words({ route, navigation: nav }: Props<'Words'>) {
                   onPress={() => (chosen.length ? remove() : toast('请先选词'))}
                 />
               </View>
+              <Btn
+                label="选中词去擂台"
+                disabled={!chosen.length}
+                kind="paper"
+                onPress={() => nav.push('Arena', { ids: chosen, songId })}
+              />
               <Btn
                 label="练习选中单词"
                 disabled={!chosen.length}
@@ -301,6 +311,55 @@ export function Words({ route, navigation: nav }: Props<'Words'>) {
   );
 }
 
+function EditBlank({ source }: { source: Source }) {
+  const save = useAppStore((s) => s.updateLyricSpan);
+  const { toast } = useFeedback();
+  const [editing, edit] = useState(false);
+  const [busy, lock] = useState(false);
+  const { lyricSentence: line, replaceWord, lyricTranslated } = source;
+  const saved = lyricSpan(line, replaceWord, lyricTranslated);
+  const [value, change] = useState(saved || '');
+  const span = editing ? lyricSpan(line, value, '') : saved;
+  if (!line) return null;
+  return (
+    <>
+      <View style={s.between}>
+        <T style={[s.flex, s.muted]}>{span ? blankLyric(line, span) : '擂台未匹配到中文原词'}</T>
+        <Link
+          text={editing ? '取消' : '调整挖空'}
+          onPress={() => {
+            change(saved || '');
+            edit(!editing);
+          }}
+        />
+      </View>
+      {editing && (
+        <>
+          <Field label="中文原词" value={value} onChangeText={change} editable={!busy} />
+          <Btn
+            small
+            label="保存挖空"
+            disabled={!span}
+            busy={busy}
+            onPress={async () => {
+              if (!span) return;
+              lock(true);
+              try {
+                await save(source.id, span);
+                edit(false);
+              } catch {
+                toast('原词保存失败，请重试。');
+              } finally {
+                lock(false);
+              }
+            }}
+          />
+        </>
+      )}
+    </>
+  );
+}
+
 export function WordScreen({ route, navigation: nav }: Props<'Word'>) {
   const { id } = route.params;
   const data = useAppStore();
@@ -392,6 +451,9 @@ export function WordScreen({ route, navigation: nav }: Props<'Word'>) {
             : '还没有练习过'}
         </T>
       </Panel>
+      {!!sources.length && (
+        <Link text="去原词擂台" icon={CirclePlay} onPress={() => nav.push('Arena', { ids: [id] })} />
+      )}
       {!!word.example && (
         <Panel>
           <Section title="例句" right={<Say text={word.example} />} />
@@ -414,6 +476,7 @@ export function WordScreen({ route, navigation: nav }: Props<'Word'>) {
             {x.lyricSentenceEn}
           </T>
           <T selectable>{x.lyricSentence}</T>
+          <EditBlank source={x} />
           {x.lyricTranslated !== word.meaning && <T style={s.muted}>{x.lyricTranslated}</T>}
         </Panel>
       ))}

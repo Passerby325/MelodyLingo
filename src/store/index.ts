@@ -39,6 +39,7 @@ interface AppState extends LearningData {
   deleteWords(ids: string[]): Promise<void>;
   deleteSong(id: string): Promise<void>;
   updateWord(id: string, updates: Partial<Word>): Promise<void>;
+  updateLyricSpan(sourceId: string, span: string): Promise<void>;
   recordPracticeResult(id: string, correct: boolean, time?: number): Promise<void>;
   submitAttempt(attempt: Attempt): Promise<void>;
   addToBlacklist(word: string): Promise<void>;
@@ -135,6 +136,16 @@ export const useAppStore = create<AppState>((set, get) => {
       commit(({ words }) => ({
         words: words.map((w) => (w.id === id ? { ...w, ...updates, id } : w)),
       })),
+    updateLyricSpan: (sourceId, span) =>
+      commit(({ sources }) => {
+        const source = sources.find((s) => s.id === sourceId);
+        const text = span.trim();
+        if (!source || !/[\u3400-\u9fff]/.test(text) || !source.lyricSentence.includes(text))
+          throw new Error('未匹配到中文原词。');
+        return {
+          sources: sources.map((s) => (s === source ? { ...s, replaceWord: text } : s)),
+        };
+      }),
     recordPracticeResult: (wordId, correct, time) => get().submitAttempt({ wordId, correct, time }),
     submitAttempt: ({ wordId, songId, correct, time = Date.now(), mistake, reviewId }) =>
       commit((current) => {

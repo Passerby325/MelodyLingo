@@ -1,4 +1,5 @@
-import { Source, UserSettings, Word, WrongAnswer } from '../types';
+import { BlacklistItem, Source, UserSettings, Word, WrongAnswer } from '../types';
+import { catalog } from './catalog';
 import { LibrarySnapshot, resolveSourceSongId } from './library';
 import { appearsAsWholeEnglishWord } from './importPipeline';
 import { evaluateExactWordAnswer, PracticeMode } from './practice';
@@ -19,6 +20,8 @@ export interface Question {
   options: string[];
   reviewId?: string;
   generated?: boolean;
+  // Only original-lyric questions carry a Chinese gap and neighboring lines.
+  lyric?: { span: string; before?: string; after?: string };
 }
 export interface Grade {
   correct: boolean;
@@ -78,12 +81,40 @@ export function hasTranslations(data: LibrarySnapshot, pool: Word[], songIds: st
   );
 }
 
+// A short lesson can still have four choices. Expand only the distractor bank,
+// never the set of words being tested or added to the learner's library.
+export function choiceBank(pool: Word[], library: Word[], blacklist: BlacklistItem[]) {
+  const normalize = (s: string) => s.trim().toLowerCase();
+  const bank = new Set(pool.map((w) => normalize(w.word)).filter(Boolean));
+  const small = bank.size < 4;
+  if (small) {
+    const excluded = new Set(blacklist.map((b) => normalize(b.word)));
+    const add = (w: { word: string }) => {
+      const key = normalize(w.word);
+      if (key && !excluded.has(key)) bank.add(key);
+    };
+    library.forEach(add);
+    if (bank.size < 4) catalog.forEach((c) => c.vocabulary.forEach(add));
+  }
+  const canChoose = bank.size >= 4;
+  return {
+    canChoose,
+    borrowed: canChoose && small,
+    options: (answer: string) => {
+      if (!canChoose) return [];
+      const others = shuffle([...bank].filter((s) => s !== normalize(answer))).slice(0, 3);
+      return shuffle([answer, ...others]);
+    },
+  };
+}
+
 export function buildSession(
   data: LibrarySnapshot,
   pool: Word[],
   songIds: string[],
   mode: PracticeMode,
   count: number,
+  choices = choiceBank(pool, data.words, []),
 ) {
   const byWord = groupSources(data, songIds);
   const questions = shuffle(pool)
@@ -93,12 +124,6 @@ export function buildSession(
       const source = shuffle(matches)[0];
       const en = source?.lyricSentenceEn || word.example || '';
       const zh = source?.lyricSentence || word.exampleZh;
-      const others =
-        mode === '4choice'
-          ? shuffle(pool.filter((w) => w.id !== word.id))
-              .slice(0, 3)
-              .map((w) => w.word)
-          : [];
       return {
         word: source?.lyricTranslated ? { ...word, meaning: source.lyricTranslated } : word,
         mode,
@@ -106,7 +131,7 @@ export function buildSession(
         zh: zh || word.meaning,
         title: source?.songTitle || '词汇例句',
         songId: source?.songId,
-        options: mode === '4choice' ? shuffle([word.word, ...others]) : [],
+        options: mode === '4choice' ? choices.options(word.word) : [],
       };
     });
   return questions;
@@ -144,6 +169,9 @@ export function reviewQuestions(items: WrongAnswer[], words: Word[]) {
       title: m.songTitle || '错题重练',
       options: [],
       reviewId: m.id,
+      lyric: !translation && m.replaceWord && m.sentence.includes(m.replaceWord)
+        ? { span: m.replaceWord }
+        : undefined,
     };
   });
 }
@@ -152,13 +180,13 @@ export async function generate(q: Question, settings: UserSettings): Promise<Que
   if (q.mode === 'translate') {
     const result = await generateTranslateQuestion(q.word.word, q.word.meaning, settings);
     if (result.error) throw new Error(result.error);
-    return { ...q, zh: result.sentenceZh, en: '', generated: true, title: 'AI 新句' };
+    return { ...q, lyric: undefined, zh: result.sentenceZh, en: '', generated: true, title: 'AI 新句' };
   }
   const result = await generatePracticeSentence(q.word.word, q.word.meaning, q.options, settings);
   if (result.error) throw new Error(result.error);
   if (!appearsAsWholeEnglishWord(q.word.word, result.sentence))
     throw new Error('新例句中缺少目标词，请重试。');
-  return { ...q, generated: true, zh: result.sentenceZh, en: result.sentence, title: 'AI 新句' };
+  return { ...q, lyric: undefined, generated: true, zh: result.sentenceZh, en: result.sentence, title: 'AI 新句' };
 }
 
 const normalize = (s: string) =>
@@ -222,5 +250,6 @@ export function mistakeFrom(
     songTitle: q.title,
     createdAt: time,
     errorType: q.mode,
+    replaceWord: q.lyric?.span,
   };
 }
