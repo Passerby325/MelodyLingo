@@ -6,13 +6,9 @@ export interface LibrarySnapshot {
   songs: Song[];
 }
 
-export const isSourceForSong = (source: Source, song: Song): boolean =>
-  source.songId === song.id;
+export const isSourceForSong = (source: Source, song: Song): boolean => source.songId === song.id;
 
-export const resolveSourceSongId = (
-  source: Source,
-  songs: Song[]
-): string | undefined => {
+export const resolveSourceSongId = (source: Source, songs: Song[]): string | undefined => {
   if (source.songId) return source.songId;
 
   const titleMatches = songs.filter((song) => song.title === source.songTitle);
@@ -23,31 +19,26 @@ export const resolveSourceSongId = (
   return candidates.length === 1 ? candidates[0].id : undefined;
 };
 
-export const isSourceForAnySong = (
-  source: Source,
-  selectedSongs: Song[],
-  allSongs: Song[]
-): boolean => {
+export const isSourceForAnySong = (source: Source, selectedSongs: Song[], allSongs: Song[]): boolean => {
   const resolvedSongId = resolveSourceSongId(source, allSongs);
-  return (
-    resolvedSongId !== undefined &&
-    selectedSongs.some((song) => song.id === resolvedSongId)
-  );
+  return resolvedSongId !== undefined && selectedSongs.some((song) => song.id === resolvedSongId);
 };
 
 export const importSong = (
   snapshot: LibrarySnapshot,
   song: Song,
-  vocabulary: ExtractedVocabulary[]
+  vocabulary: ExtractedVocabulary[],
 ): LibrarySnapshot => {
   const words = [...snapshot.words];
   const sources = [...snapshot.sources];
 
   vocabulary.forEach((item, index) => {
-    const existingWord = words.find(
-      (word) => word.word.toLowerCase() === item.word.toLowerCase()
-    );
-    const wordId = existingWord?.id ?? `${song.id}-word-${index}`;
+    const existingWord = words.find((word) => word.word.toLowerCase() === item.word.toLowerCase());
+    let wordId = existingWord?.id ?? `${song.id}-word-${index}`;
+    // A previous import may still own this id through a word shared with another song.
+    if (!existingWord) {
+      while (words.some((w) => w.id === wordId)) wordId += '-new';
+    }
 
     if (!existingWord) {
       words.push({
@@ -66,7 +57,7 @@ export const importSong = (
       (source) =>
         source.wordId === wordId &&
         isSourceForSong(source, song) &&
-        source.lyricSentence === item.sentence
+        source.lyricSentence === item.sentence,
     );
     if (!duplicateSource) {
       sources.push({
@@ -86,38 +77,30 @@ export const importSong = (
   return { words, sources, songs: [...snapshot.songs, song] };
 };
 
-export const deleteWords = (
-  snapshot: LibrarySnapshot,
-  wordIds: Iterable<string>
-): LibrarySnapshot => {
+export const deleteWords = (snapshot: LibrarySnapshot, wordIds: Iterable<string>): LibrarySnapshot => {
   const ids = new Set(wordIds);
   return {
-    ...snapshot,
+    songs: snapshot.songs,
     words: snapshot.words.filter((word) => !ids.has(word.id)),
     sources: snapshot.sources.filter((source) => !ids.has(source.wordId)),
   };
 };
 
-export const deleteSong = (
-  snapshot: LibrarySnapshot,
-  songId: string
-): LibrarySnapshot => {
+export const deleteSong = (snapshot: LibrarySnapshot, songId: string): LibrarySnapshot => {
   const song = snapshot.songs.find((item) => item.id === songId);
   if (!song) return snapshot;
 
   const removedSources = snapshot.sources.filter(
-    (source) => resolveSourceSongId(source, snapshot.songs) === song.id
+    (source) => resolveSourceSongId(source, snapshot.songs) === song.id,
   );
   const removedWordIds = new Set(removedSources.map((source) => source.wordId));
   const sources = snapshot.sources.filter(
-    (source) => resolveSourceSongId(source, snapshot.songs) !== song.id
+    (source) => resolveSourceSongId(source, snapshot.songs) !== song.id,
   );
   const retainedWordIds = new Set(sources.map((source) => source.wordId));
 
   return {
-    words: snapshot.words.filter(
-      (word) => !removedWordIds.has(word.id) || retainedWordIds.has(word.id)
-    ),
+    words: snapshot.words.filter((word) => !removedWordIds.has(word.id) || retainedWordIds.has(word.id)),
     sources,
     songs: snapshot.songs.filter((item) => item.id !== songId),
   };

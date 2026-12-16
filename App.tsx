@@ -1,60 +1,35 @@
+import 'react-native-gesture-handler';
 import React, { useEffect } from 'react';
 import { StatusBar } from 'expo-status-bar';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { Image, View } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AppNavigator } from './src/navigation/AppNavigator';
 import { useAppStore } from './src/store';
-import { COLORS } from './src/constants';
+import { art, C } from './src/constants';
+import { Messages, s, T } from './src/ui/kit';
 
 export default function App() {
-  const { isLoading, loadData } = useAppStore();
-
+  const loading = useAppStore((state) => state.isLoading);
+  const load = useAppStore((state) => state.loadData);
   useEffect(() => {
-    loadData();
-  }, [loadData]);
-
+    void load();
+  }, [load]);
   return (
-    <SafeAreaProvider>
-      <StatusBar style="light" />
-      {isLoading ? (
-        <View style={styles.loadingContainer}>
-          <View style={styles.logoMark}>
-            <Text style={styles.logoText}>M</Text>
+    <GestureHandlerRootView style={s.flex}>
+      <SafeAreaProvider>
+        <StatusBar style="dark" />
+        {loading ? (
+          <View style={[s.flex, s.center, { gap: 16, backgroundColor: C.paper }]}>
+            <Image source={art.cat} style={{ width: 84, height: 84 }} />
+            <T style={s.title}>MelodyLingo</T>
           </View>
-          <Text style={styles.appName}>MelodyLingo</Text>
-          <ActivityIndicator color={COLORS.primary} size="small" />
-        </View>
-      ) : (
-        <AppNavigator />
-      )}
-    </SafeAreaProvider>
+        ) : (
+          <Messages>
+            <AppNavigator />
+          </Messages>
+        )}
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }
-
-const styles = StyleSheet.create({
-  loadingContainer: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 14,
-    backgroundColor: COLORS.background,
-  },
-  logoMark: {
-    width: 64,
-    height: 64,
-    borderRadius: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: COLORS.primary,
-  },
-  logoText: {
-    color: COLORS.text,
-    fontSize: 30,
-    fontWeight: '800',
-  },
-  appName: {
-    color: COLORS.text,
-    fontSize: 20,
-    fontWeight: '700',
-  },
-});

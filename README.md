@@ -1,63 +1,58 @@
-# MelodyLingo
+# MelodyLingo 2.0
 
-MelodyLingo is a React Native + Expo app for learning English vocabulary through songs. Import Chinese lyrics, review an AI-assisted translation and vocabulary draft, then practise the saved words in short sessions.
+一款用中文歌词学英语的本地优先应用。从一首双语短歌开始，逐句认词，再用刚学过的内容做三道题。无需登录或密钥即可体验核心学习流程。
 
-## What it does
+本版本基于 [Passerby325/MelodyLingo](https://github.com/Passerby325/MelodyLingo/tree/cfa2334) 的 1.2.0 版本重建。延续 Expo、React Native、TypeScript、Zustand、原有数据格式与测试，重做页面、导航、原生图标和像素插画。保留上游 README 的 MIT 许可声明。
 
-- Reviews extracted vocabulary and the full English translation before saving an import.
-- Supports Google Gemini on web and native platforms. NVIDIA and OpenCode-compatible models are available in native builds.
-- Generates multiple-choice, fill-in-the-blank, and translation practice.
-- Tracks attempts, correct answers, streaks, mastered words, and mistakes locally on the device.
-- Keeps the original and translated lyrics together in song history.
-- Keeps API keys out of AsyncStorage by using Expo SecureStore on supported mobile devices.
+## 用起来
 
-## Run locally
+1. 首页点 **开始试学**。读三句歌词，点小喇叭可听句子或单词。语音依赖设备上的英文语音服务。
+2. 点 **加入曲库并练习**。曲库收录整首歌，本轮只考刚学的词。点选答案即提交，拼写题和翻译题则手动提交。
+3. 再次打开首页，点 **继续练习**，从最近学习或新加入的歌曲中抽取至多五个词，优先练习未掌握词。练习中断会保留已提交成绩，下次开始新的一轮。
+4. 用 **导入歌曲** 保存自己的内容。手动模式需要中文与英文逐行对应，添加单词时按译文中的完整词形填写。使用 AI 提取时可在保存前修改译文、移除词和补词。
+5. **练习室** 可选四选一、歌词填空或中译英。展开练习范围，可指定一首或多首歌，也能筛选学习中或已掌握。题量不超过可用词数，四选一需至少四个不同的词。
+6. **单词本** 可以按单词、释义、歌名搜索。多选后可练习选中单词或批量删除。连续答对三次自动掌握，答错会回到学习中，也可手动切换。
+7. **错题本** 提供全部重练、单题重练和选择重练。选择题和填空题转为拼写重练，答对后移出错题本。旧版少数翻译题没有完整参考译文，需要 AI 评分。
+8. **设置 → 本机数据** 可导出和恢复学习备份。恢复会替换当前曲库、单词、进度和错题，先检查确认页数量。安卓导出使用系统文件夹选择器，网页会生成下载，iOS 使用系统分享面板。备份为可阅读的 JSON，包含歌词与作答内容，请妥善保管。设置、排除词和 API 密钥不会随备份迁移。
 
-Requirements: a current Node.js LTS release, npm, and either Expo Go or an Android/iOS development environment.
+三首精选内容《沿海列车》《午夜电台》《夏日来信》均为本版编写的双语短句。应用专注于歌词、词汇和朗读，不附带商业歌曲音频。使用你有权使用的歌词。
 
-```bash
-git clone https://github.com/Passerby325/MelodyLingo.git
-cd MelodyLingo
+## 运行源码
+
+建议使用 Node.js 22 或更新的 LTS 版本和 npm。生成安卓工程时，Windows 上建议使用较短的本地路径，例如 `C:\dev\ml`。开发前先在项目根目录安装锁定的依赖。
+
+```sh
 npm ci
+npm run check
 npm start
 ```
 
-Open **Settings** in the app, choose an AI provider, and enter your own API key. Obtain keys from [Google AI Studio](https://aistudio.google.com/app/apikey), [NVIDIA Build](https://build.nvidia.com/), or your OpenCode provider. The web build intentionally exposes Gemini only because the other provider clients require native-side credential handling.
+| 命令 | 用途 |
+| --- | --- |
+| `npm run web` | 本地开发服务器 |
+| `npm run build:offline` | 导出双击可开的 `dist/MelodyLingo.html` |
+| `npm run build:web` | 标准网页静态目录 `dist/` |
+| `npm run android` | Android 原生开发构建，需要 Android SDK 与 JDK 17 |
+| `npm run ios` | iOS 原生开发构建，需要 macOS 与 Xcode |
+| `node scripts/pixels.cjs` | 在项目根目录重绘像素图、图标和启动图 |
 
-Real keys must never be committed. `.env.example` contains placeholders only and is optional for local tooling.
+需要复测网页时，可在本地开发副本执行 `npm install --no-save playwright` 与 `npx playwright install chromium`，然后先运行 `npm run build:offline`，再运行 `node scripts/verify-web.cjs`。脚本使用独立的离线浏览器上下文，模拟模型响应，检查首页、学习、导入、恢复和桌面交互。截图存放在 `dist/verification/`。
 
-## Useful commands
+单文件网页请使用桌面浏览器直接打开。浏览器会把数据保存在本地，文件改名、移动、切换浏览器、无痕浏览或清理站点数据可能影响再次读取。换设备或迁移文件前先导出备份。浏览器与安卓应用各自使用独立存储，不会自动同步。
 
-```bash
-npm run android    # Run the Android development build
-npm run ios        # Run the iOS development build
-npm run web        # Run the web preview
-npm run build:web  # Create a production web export
-npm run check      # TypeScript + domain tests
-```
+## AI 使用与数据
 
-## Architecture
+纯本地模式无需联网调用模型。中译英在本地按参考句核对，忽略大小写与标点，不能判断所有同义译法。需要语义评分时，打开 **设置 → AI 翻译与评分** 填入自己的密钥。可展开 **模型与翻译风格** 切换模型、输入自定义名称、选择歌词、诗意、学术或口语风格。连接测试会发出一次简短请求。
 
-```text
-src/
-|-- domain/       # Pure library, import, practice, and progress rules
-|-- navigation/   # App navigation
-|-- screens/      # React Native screens
-|-- services/     # AI adapters and durable storage boundaries
-|-- store/        # Zustand state and persistence orchestration
-|-- types/        # Shared domain types
-`-- constants/    # Theme and app constants
-```
+- 网页仅提供 Gemini，密钥只在当前页面的内存里保留。原生端支持 Gemini、NVIDIA 与 OpenCode，使用 Expo SecureStore 保存密钥。
+- AI 提取会向所选服务发送歌词、歌名、译文和排除词。选用 AI 新句会发送目标词及释义，AI 评分则会发送本题与回答。调用取决于服务可用性、账号权限与额度，可能产生费用。
+- 保留旧版已经保存的模型名。如果服务提示模型不可用，请按提供商当前账号支持的模型修改。适配器参考 [Gemini 模型清单](https://aistudio.google.com/docs/models)、[新版 Gemini 参数变更](https://aistudio.google.com/docs/whats-new-gemini-3.6)、[NVIDIA API](https://build.nvidia.com/moonshotai/kimi-k3_1-pro/apireference) 和 [OpenCode 模型接口](https://opencode.ai/docs/console/models/)。
+- 永远不要把真实密钥放入代码、网页、版本库、构建或日志。应用从设置读取密钥，无需配置 .env。
 
-The domain layer owns song-library rules, import collection, practice-session state, and learning-progress updates. Screens call the Zustand store interface instead of mutating AsyncStorage directly. Library writes use a versioned snapshot, while API-provider credentials cross a separate secure-storage seam.
+## 维护
 
-## Data and security
-
-- Learning data is stored locally with AsyncStorage in a versioned library snapshot, with legacy data loaded for compatibility.
-- API keys use Expo SecureStore on supported mobile platforms.
-- Web preview keys remain in memory for the current session and are not persisted.
-- If a real credential is ever committed, revoke it with the provider immediately; deleting the text from a later commit is not sufficient.
-
-## License
-
-MIT
+- `src/screens` 是学习、曲库、练习、单词、错题及设置场景。`src/ui` 提供页面、折叠区、反馈、按钮及备份操作。`src/navigation` 定义导航路径。
+- `src/domain` 负责曲库合并、逐句对齐、练习出题、复习、进度和备份校验。`src/services` 连接模型、文件选择、安全设置和本地存储。`src/store` 串行处理写入，数据写成功后再更新界面。
+- 读档兼容同一应用存储中的 v1 曲库快照和分散旧键。新学习写入把曲库、统计和错题一起保存。独立预览包无法读取另一个包名下的旧数据。
+- 源码保留原应用标识 `com.melodylingo.app`。交付的 Android 预览包使用 `com.melodylingo.app.preview` 和显示名 MelodyLingo 2，可与原版并存。预览使用开发签名，仅用于试用。正式升级需要项目持有者的原应用签名，发布前应另行配置并验证迁移。
+- [界面原则与验收方法](docs/UX.md) 说明设计选择和测试范围。

@@ -1,220 +1,176 @@
 import { create } from 'zustand';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SettingsStorage } from '../services/settingsStorage';
-import { createAppStorage } from '../services/appStorage';
-import { deleteSong as removeSong, deleteWords as removeWords, importSong } from '../domain/library';
+import { createAppStorage, DEFAULT_STATS } from '../services/appStorage';
+import { deleteSong, deleteWords, importSong, LibrarySnapshot } from '../domain/library';
 import { recordWordPracticeResult } from '../domain/learningProgress';
-import { BlacklistItem, ExtractedVocabulary, Source, Song, UserSettings, UserStats, Word, WrongAnswer, DEFAULT_SETTINGS } from '../types';
-
-const STATS_KEY = '@melody_stats';
-const BLACKLIST_KEY = '@melody_blacklist';
-const WRONG_ANSWERS_KEY = '@melody_wrong_answers';
+import { addAttempt, recount } from '../domain/activity';
+import type { LearningData } from '../domain/backup';
+import {
+  BlacklistItem,
+  ExtractedVocabulary,
+  Song,
+  UserSettings,
+  Word,
+  WrongAnswer,
+  DEFAULT_SETTINGS,
+} from '../types';
 
 const appStorage = createAppStorage(AsyncStorage);
-let blacklistIdSequence = 0;
+const BLACKLIST_KEY = '@melody_blacklist';
+let sequence = 0;
+export const uid = () => Date.now().toString(36) + '-' + (++sequence).toString(36);
 
-const createBlacklistId = (): string => {
-  blacklistIdSequence += 1;
-  return `${Date.now()}-${blacklistIdSequence}`;
-};
-
-const createMutationQueue = () => {
-  let tail: Promise<void> = Promise.resolve();
-
-  return <T>(mutation: () => Promise<T>): Promise<T> => {
-    const result = tail.then(mutation);
-    tail = result.then(
-      () => undefined,
-      () => undefined,
-    );
-    return result;
-  };
-};
-
-interface AppState {
-  words: Word[];
-  sources: Source[];
-  songs: Song[];
-  blacklist: BlacklistItem[];
-  wrongAnswers: WrongAnswer[];
-  stats: UserStats;
-  settings: UserSettings;
-  isLoading: boolean;
-
-  importSongVocabulary: (song: Song, vocabulary: ExtractedVocabulary[]) => Promise<void>;
-  deleteWords: (wordIds: string[]) => Promise<void>;
-  deleteSong: (songId: string) => Promise<void>;
-  updateWord: (id: string, updates: Partial<Word>) => Promise<void>;
-  recordPracticeResult: (wordId: string, isCorrect: boolean, practicedAt?: number) => Promise<void>;
-  addToBlacklist: (word: string) => Promise<void>;
-  removeFromBlacklist: (id: string) => Promise<void>;
-  addWrongAnswer: (wrongAnswer: WrongAnswer) => Promise<void>;
-  removeWrongAnswer: (id: string) => Promise<void>;
-  clearWrongAnswers: () => Promise<void>;
-  loadData: () => Promise<void>;
-  updateStats: (total: number, mastered: number) => Promise<void>;
-  getSourcesForWord: (wordId: string) => Source[];
-  updateSettings: (updates: Partial<UserSettings>) => Promise<void>;
-  clearAllData: () => Promise<void>;
+export interface Attempt {
+  wordId: string;
+  songId?: string;
+  correct: boolean;
+  time?: number;
+  mistake?: WrongAnswer;
+  reviewId?: string;
 }
 
-export const useAppStore = create<AppState>((set, get) => {
-  const enqueueMutation = createMutationQueue();
+interface AppState extends LearningData {
+  blacklist: BlacklistItem[];
+  settings: UserSettings;
+  isLoading: boolean;
+  settingsError: boolean;
+  importSongVocabulary(song: Song, vocabulary: ExtractedVocabulary[]): Promise<void>;
+  deleteWords(ids: string[]): Promise<void>;
+  deleteSong(id: string): Promise<void>;
+  updateWord(id: string, updates: Partial<Word>): Promise<void>;
+  recordPracticeResult(id: string, correct: boolean, time?: number): Promise<void>;
+  submitAttempt(attempt: Attempt): Promise<void>;
+  addToBlacklist(word: string): Promise<void>;
+  removeFromBlacklist(id: string): Promise<void>;
+  addWrongAnswer(item: WrongAnswer): Promise<void>;
+  removeWrongAnswer(id: string): Promise<void>;
+  clearWrongAnswers(): Promise<void>;
+  loadData(): Promise<void>;
+  updateSettings(updates: Partial<UserSettings>): Promise<void>;
+  clearAllData(): Promise<void>;
+  restoreLearningData(backup: LearningData): Promise<void>;
+}
 
-  return {
+const empty = (): LearningData => ({
   words: [],
   sources: [],
   songs: [],
-  blacklist: [],
   wrongAnswers: [],
-  stats: {
-    totalWords: 0,
-    masteredWords: 0,
-    streakDays: 0,
-    lastPracticeDate: null,
-  },
-  settings: DEFAULT_SETTINGS,
-  isLoading: true,
+  stats: DEFAULT_STATS,
+});
 
-  importSongVocabulary: (song, vocabulary) =>
-    enqueueMutation(async () => {
-      const current = get();
-      const next = importSong(current, song, vocabulary);
-      await appStorage.saveLibrary(next);
+export const useAppStore = create<AppState>((set, get) => {
+  // Each operation reads the latest committed snapshot, even after another write failed.
+  let tail = Promise.resolve();
+  const enqueue = (task: () => Promise<void>) => {
+    const next = tail.then(task);
+    tail = next.catch(() => {});
+    return next;
+  };
+
+  // Never spread the Zustand store into persistent storage. Only learning data belongs here.
+  const commit = (change: (current: LearningData) => Partial<LearningData>) =>
+    enqueue(async () => {
+      const { songs, words, sources, stats, wrongAnswers } = get();
+      const current = { songs, words, sources, stats, wrongAnswers };
+      const next = { ...current, ...change(current) };
+      next.stats = recount(next.stats, next.words);
+      await appStorage.saveLibrary(next, next);
       set(next);
-    }),
+    });
 
-  deleteWords: (wordIds) =>
-    enqueueMutation(async () => {
-      const next = removeWords(get(), wordIds);
-      await appStorage.saveLibrary(next);
-      set(next);
-    }),
+  const prune = (change: (data: LearningData) => LibrarySnapshot) =>
+    commit((current) => {
+      const next = change(current);
+      const retained = new Set(next.words.map((w) => w.id));
+      const removed = new Set(current.words.filter((w) => !retained.has(w.id)).map((w) => w.id));
+      return { ...next, wrongAnswers: current.wrongAnswers.filter((m) => !removed.has(m.wordId)) };
+    });
 
-  deleteSong: (songId) =>
-    enqueueMutation(async () => {
-      const next = removeSong(get(), songId);
-      await appStorage.saveLibrary(next);
-      set(next);
-    }),
+  const exclusions = (change: (items: BlacklistItem[]) => BlacklistItem[]) =>
+    enqueue(async () => {
+      const blacklist = change(get().blacklist);
+      await AsyncStorage.setItem(BLACKLIST_KEY, JSON.stringify(blacklist));
+      set({ blacklist });
+    });
 
-  updateWord: (id, updates) =>
-    enqueueMutation(async () => {
-      const current = get();
-      const newWords = current.words.map((w) => (w.id === id ? { ...w, ...updates } : w));
-      await appStorage.saveLibrary({
-        words: newWords,
-        sources: current.sources,
-        songs: current.songs,
-      });
-      set({ words: newWords });
-    }),
-
-  recordPracticeResult: (wordId, isCorrect, practicedAt) =>
-    enqueueMutation(async () => {
-      const current = get();
-      const words = current.words.map((word) =>
-        word.id === wordId
-          ? recordWordPracticeResult(word, isCorrect, practicedAt)
-          : word
-      );
-      await appStorage.saveLibrary({ words, sources: current.sources, songs: current.songs });
-      set({ words });
-    }),
-
-  addToBlacklist: (word) =>
-    enqueueMutation(async () => {
-      const newItem: BlacklistItem = {
-        id: createBlacklistId(),
-        word: word.toLowerCase(),
-      };
-      const newBlacklist = [...get().blacklist, newItem];
-      await AsyncStorage.setItem(BLACKLIST_KEY, JSON.stringify(newBlacklist));
-      set({ blacklist: newBlacklist });
-    }),
-
-  removeFromBlacklist: (id) =>
-    enqueueMutation(async () => {
-      const newBlacklist = get().blacklist.filter((item) => item.id !== id);
-      await AsyncStorage.setItem(BLACKLIST_KEY, JSON.stringify(newBlacklist));
-      set({ blacklist: newBlacklist });
-    }),
-
-  addWrongAnswer: (wrongAnswer) =>
-    enqueueMutation(async () => {
-      const newWrongAnswers = [...get().wrongAnswers, wrongAnswer];
-      await AsyncStorage.setItem(WRONG_ANSWERS_KEY, JSON.stringify(newWrongAnswers));
-      set({ wrongAnswers: newWrongAnswers });
-    }),
-
-  removeWrongAnswer: (id) =>
-    enqueueMutation(async () => {
-      const newWrongAnswers = get().wrongAnswers.filter((item) => item.id !== id);
-      await AsyncStorage.setItem(WRONG_ANSWERS_KEY, JSON.stringify(newWrongAnswers));
-      set({ wrongAnswers: newWrongAnswers });
-    }),
-
-  clearWrongAnswers: () =>
-    enqueueMutation(async () => {
-      await AsyncStorage.setItem(WRONG_ANSWERS_KEY, JSON.stringify([]));
-      set({ wrongAnswers: [] });
-    }),
-
-  loadData: () =>
-    enqueueMutation(async () => {
-      try {
-        const [data, settings] = await Promise.all([
-          appStorage.load(),
-          SettingsStorage.load().catch(() => get().settings),
-        ]);
-
+  return {
+    ...empty(),
+    blacklist: [],
+    settings: DEFAULT_SETTINGS,
+    isLoading: true,
+    settingsError: false,
+    loadData: () =>
+      enqueue(async () => {
+        const data = await appStorage.load();
+        let settings = get().settings;
+        let settingsError = false;
+        try {
+          settings = await SettingsStorage.load();
+        } catch {
+          settingsError = true;
+        }
+        const { words, sources, songs, wrongAnswers, blacklist } = data;
         set({
-          stats: data.stats,
-          words: data.words,
-          sources: data.sources,
-          songs: data.songs,
-          blacklist: data.blacklist,
-          wrongAnswers: data.wrongAnswers,
+          words,
+          sources,
+          songs,
+          blacklist,
+          wrongAnswers,
+          stats: recount(data.stats, words),
           settings,
+          settingsError,
           isLoading: false,
         });
-      } catch (error) {
-        console.error('Failed to load data:', error);
-        set({ isLoading: false });
-      }
-    }),
-
-  updateStats: (total, mastered) =>
-    enqueueMutation(async () => {
-      const newStats = { ...get().stats, totalWords: total, masteredWords: mastered };
-      await AsyncStorage.setItem(STATS_KEY, JSON.stringify(newStats));
-      set({ stats: newStats });
-    }),
-
-  getSourcesForWord: (wordId) => get().sources.filter((s) => s.wordId === wordId),
-
-  updateSettings: (updates) =>
-    enqueueMutation(async () => {
-      const newSettings = { ...get().settings, ...updates };
-      await SettingsStorage.save(newSettings);
-      set({ settings: newSettings });
-    }),
-
-  clearAllData: () =>
-    enqueueMutation(async () => {
-      await appStorage.clearLearningData();
-      set({
-        words: [],
-        sources: [],
-        songs: [],
-        wrongAnswers: [],
-        stats: {
-          totalWords: 0,
-          masteredWords: 0,
-          streakDays: 0,
-          lastPracticeDate: null,
-        },
-      });
-    }),
+      }),
+    importSongVocabulary: (song, vocabulary) =>
+      commit((current) => {
+        if (current.songs.some((existing) => existing.id === song.id)) return {};
+        return importSong(current, song, vocabulary);
+      }),
+    deleteWords: (ids) => prune((data) => deleteWords(data, ids)),
+    deleteSong: (id) => prune((data) => deleteSong(data, id)),
+    updateWord: (id, updates) =>
+      commit(({ words }) => ({
+        words: words.map((w) => (w.id === id ? { ...w, ...updates, id } : w)),
+      })),
+    recordPracticeResult: (wordId, correct, time) => get().submitAttempt({ wordId, correct, time }),
+    submitAttempt: ({ wordId, songId, correct, time = Date.now(), mistake, reviewId }) =>
+      commit((current) => {
+        let wrongAnswers = current.wrongAnswers;
+        if (reviewId && correct) wrongAnswers = wrongAnswers.filter((m) => m.id !== reviewId);
+        if (!correct && mistake && !reviewId) wrongAnswers = [...wrongAnswers, mistake];
+        return {
+          wrongAnswers,
+          words: current.words.map((w) =>
+            w.id === wordId ? recordWordPracticeResult(w, correct, time) : w,
+          ),
+          stats: addAttempt(songId ? { ...current.stats, lastSongId: songId } : current.stats, time),
+        };
+      }),
+    addWrongAnswer: (item) => commit((c) => ({ wrongAnswers: [...c.wrongAnswers, item] })),
+    removeWrongAnswer: (id) =>
+      commit((c) => ({ wrongAnswers: c.wrongAnswers.filter((m) => m.id !== id) })),
+    clearWrongAnswers: () => commit(() => ({ wrongAnswers: [] })),
+    addToBlacklist: (input) =>
+      exclusions((items) => {
+        const word = input.trim().toLowerCase();
+        if (!word || items.some((i) => i.word === word)) return items;
+        return [...items, { id: uid(), word }];
+      }),
+    removeFromBlacklist: (id) => exclusions((items) => items.filter((i) => i.id !== id)),
+    updateSettings: (updates) =>
+      enqueue(async () => {
+        const settings = { ...get().settings, ...updates };
+        await SettingsStorage.save(settings);
+        set({ settings, settingsError: false });
+      }),
+    restoreLearningData: (backup) => commit(() => backup),
+    clearAllData: () =>
+      enqueue(async () => {
+        await appStorage.clearLearningData();
+        set(empty());
+      }),
   };
 });

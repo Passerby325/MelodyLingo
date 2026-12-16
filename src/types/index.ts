@@ -31,6 +31,7 @@ export interface Source {
 
 export interface Song {
   id: string;
+  cover?: number;
   title: string;
   artist: string;
   language: 'en' | 'zh';
@@ -50,6 +51,8 @@ export interface UserStats {
   masteredWords: number;
   streakDays: number;
   lastPracticeDate: number | null;
+  daily?: Record<string, number>;
+  lastSongId?: string;
 }
 
 export interface WrongAnswer {
@@ -87,6 +90,7 @@ export type ApiProvider = 'gemini' | 'nvidia' | 'opencode';
 export type AIStyle = 'lyric' | 'poetic' | 'academic' | 'casual';
 
 export interface UserSettings {
+  dailyGoal?: number;
   apiProvider: ApiProvider;
   nvidiaApiKey: string;
   geminiApiKey: string;
@@ -98,35 +102,34 @@ export interface UserSettings {
 }
 
 export const DEFAULT_SETTINGS: UserSettings = {
+  dailyGoal: 10,
   apiProvider: 'gemini',
   nvidiaApiKey: '',
   geminiApiKey: '',
   opencodeApiKey: '',
-  nvidiaModel: 'moonshotai/kimi-k2.5',
-  geminiModel: 'gemini-2.5-flash-lite',
+  nvidiaModel: 'moonshotai/kimi-k3.1-pro',
+  geminiModel: 'gemini-3.5-flash-lite',
   opencodeModel: 'big-pickle',
   aiStyle: 'lyric',
 };
 
 export const GEMINI_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
+  'gemini-3.6-flash',
   'gemini-2.5-flash-lite',
-  'gemini-3-flash-preview',
-  'gemini-2.5-flash',
-  'gemma-3-27b-it',
 ];
 
 export const NVIDIA_MODELS = [
+  'moonshotai/kimi-k3.1-pro',
+  'moonshotai/kimi-k2.6',
   'moonshotai/kimi-k2.5',
-  'deepseek-ai/deepseek-v3.2',
-  'qwen/qwen3.5-397b-a17b',
-  'minimaxai/minimax-m2.1',
 ];
 
 export const OPENCODE_MODELS = [
   'big-pickle',
-  'glm-4.7-free',
-  'kimi-k2.5-free',
-  'minimax-m2.1-free',
-  'grok-code-fast-1',
-  'gpt-5-nano',
+  'glm-5.3-flash',
+  'kimi-k3.1-pro',
+  'deepseek-v4.1-flash',
+  'minimax-m2.7',
 ];

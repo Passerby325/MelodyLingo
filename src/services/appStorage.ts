@@ -16,6 +16,8 @@ const KEYS = {
 interface LibraryEnvelope {
   schemaVersion: typeof STORAGE_SCHEMA_VERSION;
   library: LibrarySnapshot;
+  stats?: UserStats;
+  wrongAnswers?: WrongAnswer[];
 }
 
 export interface StorageAdapter {
@@ -93,32 +95,38 @@ const readJson = async <T>(
 
 export const createAppStorage = (adapter: StorageAdapter) => ({
   load: async (): Promise<StoredAppData> => {
-    const [libraryEnvelope, stats, words, sources, songs, blacklist, wrongAnswers] =
-      await Promise.all([
-        readJson<LibraryEnvelope | null>(adapter, KEYS.library, null, isLibraryEnvelope),
-        readJson(adapter, KEYS.stats, DEFAULT_STATS, isStats),
-        readJson<Word[]>(adapter, KEYS.words, [], isArray),
-        readJson<Source[]>(adapter, KEYS.sources, [], isArray),
-        readJson<Song[]>(adapter, KEYS.songs, [], isArray),
-        readJson<BlacklistItem[]>(adapter, KEYS.blacklist, [], isArray),
-        readJson<WrongAnswer[]>(adapter, KEYS.wrongAnswers, [], isArray),
-      ]);
+    const [libraryEnvelope, stats, words, sources, songs, blacklist, wrongAnswers] = await Promise.all([
+      readJson<LibraryEnvelope | null>(adapter, KEYS.library, null, isLibraryEnvelope),
+      readJson(adapter, KEYS.stats, DEFAULT_STATS, isStats),
+      readJson<Word[]>(adapter, KEYS.words, [], isArray),
+      readJson<Source[]>(adapter, KEYS.sources, [], isArray),
+      readJson<Song[]>(adapter, KEYS.songs, [], isArray),
+      readJson<BlacklistItem[]>(adapter, KEYS.blacklist, [], isArray),
+      readJson<WrongAnswer[]>(adapter, KEYS.wrongAnswers, [], isArray),
+    ]);
 
     return {
       schemaVersion: libraryEnvelope?.schemaVersion ?? 0,
-      stats,
+      stats: isStats(libraryEnvelope?.stats) ? libraryEnvelope.stats : stats,
       words: libraryEnvelope?.library.words ?? words,
       sources: libraryEnvelope?.library.sources ?? sources,
       songs: libraryEnvelope?.library.songs ?? songs,
       blacklist,
-      wrongAnswers,
+      wrongAnswers: Array.isArray(libraryEnvelope?.wrongAnswers)
+        ? libraryEnvelope.wrongAnswers
+        : wrongAnswers,
     };
   },
 
-  saveLibrary: async (library: LibrarySnapshot): Promise<void> => {
+  saveLibrary: async (
+    library: LibrarySnapshot,
+    state?: { stats: UserStats; wrongAnswers: WrongAnswer[] },
+  ): Promise<void> => {
     const envelope: LibraryEnvelope = {
       schemaVersion: STORAGE_SCHEMA_VERSION,
-      library,
+      library: { words: library.words, songs: library.songs, sources: library.sources },
+      stats: state?.stats,
+      wrongAnswers: state?.wrongAnswers,
     };
     await adapter.setItem(KEYS.library, JSON.stringify(envelope));
   },

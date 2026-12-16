@@ -5,9 +5,7 @@ export interface VocabularyBatch {
   error?: string;
 }
 
-export type VocabularyBatchExtractor = (
-  excludedWords: string[]
-) => Promise<VocabularyBatch>;
+export type VocabularyBatchExtractor = (excludedWords: string[]) => Promise<VocabularyBatch>;
 
 export interface VocabularyCollectionOptions {
   maxRequests?: number;
@@ -40,10 +38,7 @@ export interface ImportedSongIdentity {
   createdAt: number;
 }
 
-export const createImportedSong = (
-  input: ImportedSongInput,
-  identity: ImportedSongIdentity
-): Song => ({
+export const createImportedSong = (input: ImportedSongInput, identity: ImportedSongIdentity): Song => ({
   id: identity.id,
   title: input.title.trim(),
   artist: input.artist?.trim() ?? '',
@@ -54,17 +49,21 @@ export const createImportedSong = (
   createdAt: identity.createdAt,
 });
 
-const appearsAsWholeEnglishWord = (word: string, translation: string): boolean => {
+export const firstWholeWordIndex = (word: string, translation: string): number => {
   const normalizedWord = word.trim();
-  if (!normalizedWord) return false;
+  if (!normalizedWord) return -1;
 
   const escapedWord = normalizedWord.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`(^|[^A-Za-z])${escapedWord}(?=$|[^A-Za-z])`, 'i').test(translation);
+  const match = new RegExp(`(^|[^A-Za-z])${escapedWord}(?=$|[^A-Za-z])`, 'i').exec(translation);
+  return match ? match.index + match[1].length : -1;
 };
+
+export const appearsAsWholeEnglishWord = (word: string, translation: string): boolean =>
+  firstWholeWordIndex(word, translation) >= 0;
 
 export const partitionVocabularyByTranslation = (
   words: ExtractedVocabulary[],
-  translation: string
+  translation: string,
 ): VocabularyTranslationPartition => {
   const validWords: ExtractedVocabulary[] = [];
   const invalidWords: ExtractedVocabulary[] = [];
@@ -79,7 +78,7 @@ export const partitionVocabularyByTranslation = (
 export const collectVocabulary = async (
   extractBatch: VocabularyBatchExtractor,
   initiallyExcluded: Iterable<string> = [],
-  options: VocabularyCollectionOptions = {}
+  options: VocabularyCollectionOptions = {},
 ): Promise<VocabularyCollectionResult> => {
   const maxRequests = options.maxRequests ?? 3;
   const maxWords = options.maxWords ?? 25;
@@ -118,11 +117,7 @@ export const collectVocabulary = async (
       if (collected.size >= maxWords) break;
     }
 
-    if (
-      batch.words.length === 0 ||
-      addedCount === 0 ||
-      batch.words.length < continueBatchSize
-    ) {
+    if (batch.words.length === 0 || addedCount === 0 || batch.words.length < continueBatchSize) {
       break;
     }
   }

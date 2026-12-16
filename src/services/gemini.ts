@@ -3,10 +3,14 @@ import { partitionVocabularyByTranslation } from '../domain/importPipeline';
 import { callAI } from './aiClient';
 
 const STYLE_PROMPTS: Record<AIStyle, string> = {
-  lyric: 'Translate the Chinese lyrics into English in a SONG LYRICS style - simple, natural, easy to understand. Use common B1-C1 level vocabulary. PRIORITY: Accuracy first, then simplicity. Avoid rare, archaic, or overly literary words. Use everyday English words that most learners would know.',
-  poetic: 'Translate the Chinese lyrics into English in a POETIC style - slightly more literary, but still accessible. Use B1-C1 level vocabulary. PRIORITY: Accuracy first, then simplicity. Avoid rare or archaic words.',
-  casual: 'Translate the Chinese lyrics into English in a CASUAL/CONVERSATIONAL style - simple, natural, everyday language. Use very common B1-B2 level vocabulary. PRIORITY: Accuracy first, then simplicity. Keep it simple and conversational.',
-  academic: 'Translate the Chinese lyrics into English in an ACADEMIC style - clear and precise, but not overly formal. Use B1-C1 level vocabulary. PRIORITY: Accuracy first, then simplicity. Avoid overly complex academic terminology.',
+  lyric:
+    'Translate the Chinese lyrics into English in a SONG LYRICS style - simple, natural, easy to understand. Use common B1-C1 level vocabulary. PRIORITY: Accuracy first, then simplicity. Avoid rare, archaic, or overly literary words. Use everyday English words that most learners would know.',
+  poetic:
+    'Translate the Chinese lyrics into English in a POETIC style - slightly more literary, but still accessible. Use B1-C1 level vocabulary. PRIORITY: Accuracy first, then simplicity. Avoid rare or archaic words.',
+  casual:
+    'Translate the Chinese lyrics into English in a CASUAL/CONVERSATIONAL style - simple, natural, everyday language. Use very common B1-B2 level vocabulary. PRIORITY: Accuracy first, then simplicity. Keep it simple and conversational.',
+  academic:
+    'Translate the Chinese lyrics into English in an ACADEMIC style - clear and precise, but not overly formal. Use B1-C1 level vocabulary. PRIORITY: Accuracy first, then simplicity. Avoid overly complex academic terminology.',
 };
 
 const getSystemPrompt = (aiStyle: AIStyle, useApprovedTranslation = false): string => {
@@ -17,7 +21,7 @@ Do not translate or rewrite the approved English translation. Extract vocabulary
     : `Analyze the provided lyrics (in Chinese) and do the following:
 1. First, translate the Chinese lyrics into accurate English (${stylePrompt}. Ensure GRAMMAR is CORRECT)
 2. Then extract B2+ level English vocabulary that ACTUALLY EXIST in the translated English lyrics`;
-  
+
   return `You are a B2+ English vocabulary extractor for language learners. 
 
 ${task}
@@ -65,12 +69,13 @@ export const extractVocabulary = async (
   lyrics: string,
   songTitle: string,
   blacklist: string[] = [],
-  settings?: UserSettings
+  settings?: UserSettings,
 ): Promise<{ words: ExtractedVocabulary[]; error?: string }> => {
   try {
     const aiStyle = settings?.aiStyle || 'lyric';
     const systemPrompt = getSystemPrompt(aiStyle);
-    const blacklistText = blacklist.length > 0 ? `Skip words in this blacklist: ${blacklist.join(', ')}` : '';
+    const blacklistText =
+      blacklist.length > 0 ? `Skip words in this blacklist: ${blacklist.join(', ')}` : '';
 
     const prompt = `${systemPrompt}
 
@@ -97,9 +102,8 @@ ${blacklistText}`;
     }
 
     return { words };
-  } catch (error: any) {
-    console.error('AI API error:', error);
-    const errorMessage = error?.message || error?.toString() || 'Unknown error';
+  } catch {
+    const errorMessage = '响应未能处理，请稍后重试。';
     return { words: [], error: `API请求失败: ${errorMessage}` };
   }
 };
@@ -109,7 +113,7 @@ export const extractVocabularyFromTranslation = async (
   translatedLyrics: string,
   songTitle: string,
   blacklist: string[] = [],
-  settings?: UserSettings
+  settings?: UserSettings,
 ): Promise<{ words: ExtractedVocabulary[]; error?: string }> => {
   try {
     if (!originalLyrics.trim() || !translatedLyrics.trim()) {
@@ -118,9 +122,8 @@ export const extractVocabularyFromTranslation = async (
 
     const aiStyle = settings?.aiStyle || 'lyric';
     const systemPrompt = getSystemPrompt(aiStyle, true);
-    const blacklistText = blacklist.length > 0
-      ? `Skip words in this blacklist: ${blacklist.join(', ')}`
-      : '';
+    const blacklistText =
+      blacklist.length > 0 ? `Skip words in this blacklist: ${blacklist.join(', ')}` : '';
     const prompt = `${systemPrompt}
 
 Song: "${songTitle}"
@@ -146,9 +149,8 @@ ${blacklistText}`;
 
     const { validWords } = partitionVocabularyByTranslation(words, translatedLyrics);
     return { words: validWords };
-  } catch (error: any) {
-    console.error('AI API error:', error);
-    const errorMessage = error?.message || error?.toString() || 'Unknown error';
+  } catch {
+    const errorMessage = '响应未能处理，请稍后重试。';
     return { words: [], error: `API请求失败: ${errorMessage}` };
   }
 };
@@ -156,7 +158,7 @@ ${blacklistText}`;
 export const translateLyrics = async (
   lyrics: string,
   style: AIStyle = 'lyric',
-  settings?: UserSettings
+  settings?: UserSettings,
 ): Promise<{ text: string; error?: string }> => {
   const styleTranslation = STYLE_PROMPTS[style];
   try {
@@ -187,9 +189,8 @@ Translate each line/sentence accurately into English:`;
     }
 
     return { text };
-  } catch (error: any) {
-    console.error('Translation error:', error);
-    const errorMessage = error?.message || error?.toString() || 'Unknown error';
+  } catch {
+    const errorMessage = '响应未能处理，请稍后重试。';
     return { text: '', error: `API请求失败: ${errorMessage}` };
   }
 };
@@ -281,7 +282,7 @@ export const evaluateAnswer = async (
   sentence: string,
   sentenceEn: string,
   meaning: string,
-  settings?: UserSettings
+  settings?: UserSettings,
 ): Promise<AnswerEvaluation> => {
   try {
     const prompt = `You are an English vocabulary quiz evaluator. 
@@ -289,7 +290,7 @@ export const evaluateAnswer = async (
 Evaluate if the user's answer is correct for the fill-in-the-blank question.
 
 Sentence with blank: "${sentence}"
-English translation: "${sentenceEn}"
+Chinese translation: "${sentenceEn}"
 Correct word: "${correctAnswer}"
 Meaning: "${meaning}"
 User's answer: "${userAnswer}"
@@ -318,10 +319,14 @@ Respond with ONLY a JSON object in this exact format:
     }
 
     return evaluation;
-  } catch (error: any) {
-    console.error('Answer evaluation error:', error);
-    const errorMessage = error?.message || error?.toString() || 'Unknown error';
-    return { isCorrect: false, score: 0, feedback: `评估出错: ${errorMessage}`, error: `API请求失败: ${errorMessage}` };
+  } catch {
+    const errorMessage = '响应未能处理，请稍后重试。';
+    return {
+      isCorrect: false,
+      score: 0,
+      feedback: `评估出错: ${errorMessage}`,
+      error: `API请求失败: ${errorMessage}`,
+    };
   }
 };
 
@@ -353,10 +358,10 @@ export const generatePracticeSentence = async (
   word: string,
   meaning: string,
   existingWords: string[],
-  settings?: UserSettings
+  settings?: UserSettings,
 ): Promise<PracticeSentence> => {
   try {
-    const otherWords = existingWords.filter(w => w.toLowerCase() !== word.toLowerCase());
+    const otherWords = existingWords.filter((w) => w.toLowerCase() !== word.toLowerCase());
     const shuffledOthers = otherWords.sort(() => Math.random() - 0.5).slice(0, 3);
     const options = [word, ...shuffledOthers].sort(() => Math.random() - 0.5);
 
@@ -388,9 +393,8 @@ Return ONLY valid JSON in this format:
     }
 
     return { ...data, options };
-  } catch (error: any) {
-    console.error('Generate practice sentence error:', error);
-    const errorMessage = error?.message || error?.toString() || 'Unknown error';
+  } catch {
+    const errorMessage = '响应未能处理，请稍后重试。';
     return { sentence: '____', sentenceZh: meaning, options: [], error: `API请求失败: ${errorMessage}` };
   }
 };
@@ -411,7 +415,7 @@ const parseTranslateQuestionResponse = (text: string): string | null => {
 export const generateTranslateQuestion = async (
   word: string,
   meaning: string,
-  settings?: UserSettings
+  settings?: UserSettings,
 ): Promise<TranslateQuestion> => {
   try {
     const prompt = `Create a Chinese sentence translation practice for the English word "${word}" (meaning: ${meaning}).
@@ -436,9 +440,8 @@ Return ONLY valid JSON in this format:
     }
 
     return { word, sentenceZh };
-  } catch (error: any) {
-    console.error('Generate translate question error:', error);
-    const errorMessage = error?.message || error?.toString() || 'Unknown error';
+  } catch {
+    const errorMessage = '响应未能处理，请稍后重试。';
     return { word, sentenceZh: meaning, error: `API请求失败: ${errorMessage}` };
   }
 };
@@ -446,7 +449,7 @@ Return ONLY valid JSON in this format:
 export const evaluateTranslation = async (
   userAnswer: string,
   sentenceZh: string,
-  settings?: UserSettings
+  settings?: UserSettings,
 ): Promise<AnswerEvaluation> => {
   try {
     const prompt = `Evaluate if the user's English translation is correct for the Chinese sentence: "${sentenceZh}"
@@ -481,16 +484,19 @@ Reason: [具体原因]`;
     }
 
     return evaluation;
-  } catch (error: any) {
-    console.error('Translation evaluation error:', error);
-    const errorMessage = error?.message || error?.toString() || 'Unknown error';
-    return { isCorrect: false, score: 0, correctAnswer: '', feedback: `评估出错: ${errorMessage}`, error: `API请求失败: ${errorMessage}` };
+  } catch {
+    const errorMessage = '响应未能处理，请稍后重试。';
+    return {
+      isCorrect: false,
+      score: 0,
+      correctAnswer: '',
+      feedback: `评估出错: ${errorMessage}`,
+      error: `API请求失败: ${errorMessage}`,
+    };
   }
 };
 
-const parseTranslationResponse = (
-  response: string
-): AnswerEvaluation | null => {
+const parseTranslationResponse = (response: string): AnswerEvaluation | null => {
   const scoreMatch = response.match(/Score:\s*(\d+)\s*\/\s*100/i);
   const correctMatch = response.match(/Correct:\s*"([^"]+)"/i);
   const reasonMatch = response.match(/Reason:\s*(.+)/i);

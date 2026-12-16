@@ -2,30 +2,47 @@
   "expo": {
     "name": "MelodyLingo",
     "slug": "MelodyLingo",
-    "version": "1.2.0",
+    "version": "2.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "dark",
+    "userInterfaceStyle": "light",
     "newArchEnabled": true,
     "splash": {
       "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
-      "backgroundColor": "#0F172A"
+      "backgroundColor": "#FFFBF2"
     },
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.melodylingo.app"
+      "bundleIdentifier": "com.melodylingo.app",
+      "buildNumber": "20000"
     },
     "android": {
+      "blockedPermissions": [
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.USE_BIOMETRIC",
+        "android.permission.USE_FINGERPRINT",
+        "android.permission.VIBRATE"
+      ],
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#0F172A"
+        "backgroundColor": "#FFCC56"
       },
       "edgeToEdgeEnabled": true,
-      "package": "com.melodylingo.app"
+      "package": "com.melodylingo.app",
+      "versionCode": 20000,
+      "allowBackup": false
     },
     "web": {
-      "favicon": "./assets/favicon.png"
-    }
+      "favicon": "./assets/favicon.png",
+      "name": "MelodyLingo",
+      "shortName": "MelodyLingo",
+      "bundler": "metro"
+    },
+    "plugins": [
+      "expo-secure-store"
+    ]
   }
 }
