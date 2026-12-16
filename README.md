@@ -2,6 +2,20 @@
 
 MelodyLingo is a React Native + Expo app for learning English vocabulary through songs. Import Chinese lyrics, review an AI-assisted translation and vocabulary draft, then practise the saved words in short sessions.
 
+<details>
+<summary><strong>Versions · 版本说明</strong> — Original (main) / ChatGPT 6.3 astra</summary>
+
+[**Original · 原版**](https://github.com/Passerby325/MelodyLingo/tree/main) lives on `main`. In [**ChatGPT 6.3 astra**](https://github.com/Passerby325/MelodyLingo/tree/ChatGPT-6.3-astra), ChatGPT redesigned the interface while keeping the original workflow for importing lyrics, studying vocabulary and reviewing mistakes.
+
+原版保留在 `main`。在 6.3 astra 版中，ChatGPT 保留了歌词导入、双语对照、单词练习和错题复习，重新设计了界面和学习流程。
+
+- **Visual hierarchy and progressive disclosure · 主次分明** — 参考 Nielsen Norman Group 的[视觉层级](https://www.nngroup.com/articles/principles-visual-design/)和[渐进式披露](https://www.nngroup.com/articles/progressive-disclosure/)，首页突出「开始试学」或「继续练习」，选歌和题量按需展开。
+- **Clear actions · 让下一步一目了然** — 参考 Steve Krug 的 [*Don’t Make Me Think*](https://sensible.com/dont-make-me-think/)，用「加入曲库并练习」这样的按钮文字，让用户在点击前就知道会发生什么。
+
+[Android preview · 下载安卓预览版](https://github.com/Passerby325/MelodyLingo/releases/tag/v2.0.0-6.3-astra.1)
+
+</details>
+
 ## What it does
 
 - Reviews extracted vocabulary and the full English translation before saving an import.
